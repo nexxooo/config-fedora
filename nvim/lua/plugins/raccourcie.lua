@@ -14,6 +14,7 @@ return {
 			{"<leader>c" , group = "code", icon = " "},
 			{"<leader>t" , group = "telescope"},
 			{"<leader>d" , group = "debug"},
+			{"<leader>g" , group = "git"},
 		}
   },
 }
