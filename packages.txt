@@ -6,3 +6,4 @@ fastfetch
 zsh
 luarocks
 gnome-tweaks
+btop

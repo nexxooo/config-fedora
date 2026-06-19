@@ -4,7 +4,7 @@ echo "config theme"
 
 gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
 gsettings set org.gnome.desktop.interface accent-color 'yellow'
-WALLPAPER_PATH="file://$HOME/config-sway-gruvbox/asset/wallpapergnome.jpg"
+WALLPAPER_PATH="file://$HOME/config-gruvbox/asset/wallpapergnome.jpg"
 
 echo "Configuration du fond d'écran Gruvbox..."
 
