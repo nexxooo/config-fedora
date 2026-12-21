@@ -1,0 +1,731 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import platform
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+
+DEFAULT_APP_RELEASES_URL = (
+    "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/releases"
+)
+DEFAULT_APP_DOWNLOAD_TEMPLATE = (
+    "https://storage.googleapis.com/antigravity-public/antigravity-hub/"
+    "{version}-{execution_id}/{arch}/Antigravity.tar.gz"
+)
+DEFAULT_IDE_RELEASES_URL = (
+    "https://antigravity-ide-auto-updater-974169037036.us-central1.run.app/releases"
+)
+DEFAULT_IDE_DOWNLOAD_TEMPLATE = (
+    "https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/"
+    "{version}-{execution_id}/{arch}/Antigravity%20IDE.tar.gz"
+)
+DEFAULT_CLI_INSTALL_URL = "https://antigravity.google/cli/install.sh"
+
+
+@dataclass(frozen=True)
+class TarballTarget:
+    key: str
+    display_name: str
+    install_dir: Path
+    binary_relpaths: tuple[Path, ...]
+    releases_url: str
+    download_url_template: str
+    version_reader: Callable[[Path], str | None]
+    symlink_path: Path
+    desktop_file: Path
+    icon_path: Path
+    desktop_name: str
+    desktop_generic_name: str
+    desktop_comment: str
+    desktop_exec_arg: str
+    desktop_mime_type: str
+    legacy_alias_name: str | None = None
+
+
+@dataclass(frozen=True)
+class CliTarget:
+    key: str
+    display_name: str
+    binary_name: str
+    local_bin_path: Path
+    install_url: str
+
+
+Target = TarballTarget | CliTarget
+
+
+def parse_version(version: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for token in version.lstrip("v").split("."):
+        digits = []
+        for ch in token:
+            if ch.isdigit():
+                digits.append(ch)
+            else:
+                break
+        parts.append(int("".join(digits)) if digits else 0)
+    return tuple(parts)
+
+
+def read_marker_version(install_dir: Path) -> str | None:
+    marker = install_dir / ".installed-version"
+    if not marker.is_file():
+        return None
+    val = marker.read_text(encoding="utf-8").strip()
+    return val or None
+
+
+def read_app_version(install_dir: Path) -> str | None:
+    asar_path = install_dir / "resources" / "app.asar"
+    if asar_path.is_file():
+        try:
+            with asar_path.open("rb") as f:
+                buf = f.read(16)
+                if len(buf) == 16:
+                    _, header_size, _, json_len = struct.unpack("<IIII", buf)
+                    if 0 < json_len < 16 * 1024 * 1024:
+                        header = json.loads(f.read(json_len).decode("utf-8"))
+                        pkg_info = header.get("files", {}).get("package.json")
+                        if isinstance(pkg_info, dict) and "offset" in pkg_info and "size" in pkg_info:
+                            f.seek(8 + header_size + int(pkg_info["offset"]))
+                            pkg = json.loads(f.read(int(pkg_info["size"])).decode("utf-8"))
+                            version = pkg.get("version")
+                            if isinstance(version, str) and version:
+                                return version
+        except (OSError, ValueError, KeyError, json.JSONDecodeError):
+            pass
+    return read_marker_version(install_dir)
+
+
+def read_ide_version(install_dir: Path) -> str | None:
+    product_path = install_dir / "resources" / "app" / "product.json"
+    if product_path.is_file():
+        try:
+            data = json.loads(product_path.read_text(encoding="utf-8"))
+            version = data.get("ideVersion")
+            if isinstance(version, str) and version:
+                return version
+        except (OSError, json.JSONDecodeError):
+            pass
+    return read_marker_version(install_dir)
+
+
+def build_targets(home: Path) -> dict[str, Target]:
+    return {
+        "app": TarballTarget(
+            key="app",
+            display_name="Antigravity App",
+            install_dir=home / ".local" / "share" / "antigravity",
+            binary_relpaths=(Path("antigravity-app"), Path("antigravity")),
+            releases_url=os.environ.get("ANTIGRAVITY_APP_RELEASES_URL") or DEFAULT_APP_RELEASES_URL,
+            download_url_template=(
+                os.environ.get("ANTIGRAVITY_APP_DOWNLOAD_TEMPLATE") or DEFAULT_APP_DOWNLOAD_TEMPLATE
+            ),
+            version_reader=read_app_version,
+            symlink_path=home / ".local" / "bin" / "antigravity",
+            desktop_file=home / ".local" / "share" / "applications" / "antigravity.desktop",
+            icon_path=home / ".local" / "share" / "icons" / "antigravity.png",
+            desktop_name="Antigravity",
+            desktop_generic_name="Plateforme agentique",
+            desktop_comment="Antigravity - Application de bureau agentique Google",
+            desktop_exec_arg="%U",
+            desktop_mime_type="x-scheme-handler/antigravity;",
+            legacy_alias_name="antigravity",
+        ),
+        "ide": TarballTarget(
+            key="ide",
+            display_name="Antigravity IDE",
+            install_dir=home / ".local" / "share" / "antigravity-ide",
+            binary_relpaths=(Path("bin") / "antigravity-ide", Path("antigravity-ide")),
+            releases_url=os.environ.get("ANTIGRAVITY_IDE_RELEASES_URL") or DEFAULT_IDE_RELEASES_URL,
+            download_url_template=(
+                os.environ.get("ANTIGRAVITY_IDE_DOWNLOAD_TEMPLATE") or DEFAULT_IDE_DOWNLOAD_TEMPLATE
+            ),
+            version_reader=read_ide_version,
+            symlink_path=home / ".local" / "bin" / "antigravity-ide",
+            desktop_file=home / ".local" / "share" / "applications" / "antigravity-ide.desktop",
+            icon_path=home / ".local" / "share" / "icons" / "antigravity-ide.png",
+            desktop_name="Antigravity IDE",
+            desktop_generic_name="Environnement de développement",
+            desktop_comment="Antigravity IDE - Éditeur de code et IDE agentique",
+            desktop_exec_arg="%F",
+            desktop_mime_type="text/plain;inode/directory;",
+        ),
+        "cli": CliTarget(
+            key="cli",
+            display_name="Antigravity CLI",
+            binary_name="agy",
+            local_bin_path=home / ".local" / "bin" / "agy",
+            install_url=os.environ.get("ANTIGRAVITY_CLI_INSTALL_URL") or DEFAULT_CLI_INSTALL_URL,
+        ),
+    }
+
+
+HOME = Path.home()
+CACHE_DIR = HOME / ".cache" / "antigravity-updater"
+LOCK_FILE = CACHE_DIR / "update.lock"
+STATE_FILE = CACHE_DIR / "state.json"
+TARGETS: dict[str, Target] = build_targets(HOME)
+
+
+def detect_arch() -> str:
+    machine = platform.machine().lower()
+    if machine in {"x86_64", "amd64"}:
+        return "linux-x64"
+    if machine in {"aarch64", "arm64"}:
+        return "linux-arm"
+    raise RuntimeError(f"Architecture non supportée : {machine}")
+
+
+def fetch_latest_release(releases_url: str, retries: int = 3) -> tuple[str, str]:
+    req = urllib.request.Request(
+        releases_url,
+        headers={"User-Agent": "antigravity-linux-updater/1.0", "Cache-Control": "no-cache"},
+    )
+    last_exc: Exception | None = None
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                releases = json.loads(resp.read().decode("utf-8"))
+            break
+        except (urllib.error.URLError, TimeoutError) as exc:
+            last_exc = exc
+            if attempt + 1 < retries:
+                time.sleep(3)
+    else:
+        assert last_exc is not None
+        raise last_exc
+
+    if not isinstance(releases, list) or not releases:
+        raise RuntimeError(f"Réponse invalide depuis {releases_url}")
+
+    valid = [
+        item
+        for item in releases
+        if isinstance(item, dict) and item.get("version") and item.get("execution_id")
+    ]
+    if not valid:
+        raise RuntimeError(f"Aucune release exploitable trouvée dans {releases_url}")
+
+    latest = max(valid, key=lambda item: parse_version(str(item["version"])))
+    return str(latest["version"]), str(latest["execution_id"])
+
+
+def is_app_running(install_dir: Path) -> bool:
+    uid = os.getuid()
+    prefixes = {os.path.abspath(str(install_dir)) + "/"}
+    if install_dir.exists():
+        prefixes.add(str(install_dir.resolve()) + "/")
+
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if entry.stat().st_uid != uid:
+                continue
+        except OSError:
+            continue
+
+        try:
+            exe_target = os.readlink(entry / "exe")
+            exe_clean = exe_target.removesuffix(" (deleted)")
+            if any(exe_clean.startswith(prefix) for prefix in prefixes):
+                return True
+        except OSError:
+            pass
+
+        try:
+            raw_cmd = (entry / "cmdline").read_bytes()
+            argv0 = raw_cmd.split(b"\x00", 1)[0].decode("utf-8", errors="ignore")
+            if any(argv0.startswith(prefix) for prefix in prefixes):
+                return True
+        except OSError:
+            pass
+
+    return False
+
+
+def send_notification(title: str, body: str, urgency: str = "normal") -> None:
+    if not shutil.which("notify-send"):
+        return
+    if not (
+        os.environ.get("DISPLAY")
+        or os.environ.get("WAYLAND_DISPLAY")
+        or os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    ):
+        return
+    try:
+        subprocess.run(
+            ["notify-send", "-a", "Antigravity Updater", "-u", urgency, title, body],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        pass
+
+
+def load_state() -> dict[str, str]:
+    if not STATE_FILE.is_file():
+        return {}
+    try:
+        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_state(state: dict[str, str]) -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+
+def resolve_extracted_root(
+    extract_dir: Path,
+    binary_candidates: tuple[Path, ...],
+) -> tuple[Path, Path]:
+    candidates = [extract_dir, *[p for p in extract_dir.iterdir() if p.is_dir()]]
+    for root in candidates:
+        for relpath in binary_candidates:
+            if (root / relpath).is_file():
+                return root, relpath
+    expected = ", ".join(str(p) for p in binary_candidates)
+    raise RuntimeError(
+        f"Structure d'archive inattendue : aucun binaire ({expected}) trouvé dans {extract_dir}"
+    )
+
+
+def find_bundled_icon(install_dir: Path) -> Path | None:
+    for root in (install_dir / "resources", install_dir):
+        if not root.is_dir():
+            continue
+        pngs = sorted(p for p in root.rglob("*.png") if p.is_file())
+        if not pngs:
+            continue
+        preferred = [
+            p
+            for p in pngs
+            if any(tok in p.stem.lower() for tok in ("antigravity", "icon", "code"))
+        ]
+        return preferred[0] if preferred else pngs[0]
+    return None
+
+
+def render_desktop_entry(target: TarballTarget, active_bin: Path, home: Path) -> str:
+    return (
+        "[Desktop Entry]\n"
+        f"Name={target.desktop_name}\n"
+        f"GenericName={target.desktop_generic_name}\n"
+        f"Comment={target.desktop_comment}\n"
+        f"Exec={active_bin} {target.desktop_exec_arg}\n"
+        f"Icon={target.icon_path}\n"
+        "Terminal=false\n"
+        "Type=Application\n"
+        "Categories=Development;IDE;\n"
+        f"StartupWMClass={active_bin.name}\n"
+        f"MimeType={target.desktop_mime_type}\n"
+        f"Path={home}/\n"
+    )
+
+
+def sync_launchers(target: TarballTarget, matched_binary: Path, home: Path = HOME) -> None:
+    active_bin = target.install_dir / matched_binary
+
+    if target.legacy_alias_name and matched_binary.name != target.legacy_alias_name:
+        legacy_alias = target.install_dir / target.legacy_alias_name
+        if not legacy_alias.exists() and not legacy_alias.is_symlink():
+            legacy_alias.symlink_to(matched_binary.name)
+
+    target.symlink_path.parent.mkdir(parents=True, exist_ok=True)
+    if target.symlink_path.is_symlink():
+        if os.readlink(target.symlink_path) != str(active_bin):
+            target.symlink_path.unlink()
+            target.symlink_path.symlink_to(active_bin)
+    elif not target.symlink_path.exists():
+        target.symlink_path.symlink_to(active_bin)
+
+    if not target.icon_path.exists():
+        bundled_icon = find_bundled_icon(target.install_dir)
+        if bundled_icon is not None:
+            target.icon_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(bundled_icon, target.icon_path)
+
+    target.desktop_file.parent.mkdir(parents=True, exist_ok=True)
+    desktop_changed = False
+    if not target.desktop_file.is_file():
+        target.desktop_file.write_text(
+            render_desktop_entry(target, active_bin, home),
+            encoding="utf-8",
+        )
+        desktop_changed = True
+    else:
+        lines = target.desktop_file.read_text(encoding="utf-8").splitlines(keepends=True)
+        install_prefix = str(target.install_dir) + "/"
+        new_lines: list[str] = []
+        for line in lines:
+            newline = "\n" if line.endswith("\n") else ""
+            if line.startswith(f"Exec={install_prefix}"):
+                rest = line[len("Exec="):]
+                parts = rest.split(" ", 1)
+                suffix = f" {parts[1]}" if len(parts) > 1 else newline
+                new_line = f"Exec={active_bin}{suffix}"
+                if new_line != line:
+                    desktop_changed = True
+                new_lines.append(new_line)
+            elif line.startswith("StartupWMClass="):
+                new_line = f"StartupWMClass={matched_binary.name}{newline}"
+                if new_line != line:
+                    desktop_changed = True
+                new_lines.append(new_line)
+            else:
+                new_lines.append(line)
+        if desktop_changed:
+            target.desktop_file.write_text("".join(new_lines), encoding="utf-8")
+
+    if desktop_changed and shutil.which("update-desktop-database"):
+        subprocess.run(
+            ["update-desktop-database", str(target.desktop_file.parent)],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
+def install_release(
+    target: TarballTarget,
+    version: str,
+    execution_id: str,
+    arch: str,
+    quiet: bool,
+) -> None:
+    url = target.download_url_template.format(
+        version=version,
+        execution_id=execution_id,
+        arch=arch,
+    )
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    target.install_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix=f"{target.key}-", dir=CACHE_DIR) as tmp_str:
+        tmp_dir = Path(tmp_str)
+        archive_path = tmp_dir / "archive.tar.gz"
+        extract_dir = tmp_dir / "extract"
+        extract_dir.mkdir()
+
+        print(f"[{target.display_name}] Téléchargement de {version} ({arch})...")
+        curl_cmd = ["curl", "-fSL", "--retry", "3", "--connect-timeout", "15"]
+        curl_cmd.append("-sS" if quiet else "--progress-bar")
+        curl_cmd.extend(["-o", str(archive_path), url])
+        subprocess.run(curl_cmd, check=True)
+
+        print(f"[{target.display_name}] Extraction et vérification...")
+        subprocess.run(["tar", "-xzf", str(archive_path), "-C", str(extract_dir)], check=True)
+
+        new_root, matched_binary = resolve_extracted_root(extract_dir, target.binary_relpaths)
+        (new_root / ".installed-version").write_text(f"{version}\n", encoding="utf-8")
+
+        if is_app_running(target.install_dir):
+            raise RuntimeError(
+                f"{target.display_name} a été ouvert pendant le téléchargement ; mise à jour annulée par sécurité."
+            )
+
+        backup_dir = target.install_dir.with_name(f"{target.install_dir.name}.bak")
+        if backup_dir.exists():
+            shutil.rmtree(backup_dir)
+
+        moved_old = False
+        try:
+            if target.install_dir.exists():
+                target.install_dir.rename(backup_dir)
+                moved_old = True
+            shutil.move(str(new_root), str(target.install_dir))
+        except Exception:
+            if moved_old and backup_dir.exists() and not target.install_dir.exists():
+                backup_dir.rename(target.install_dir)
+            raise
+        finally:
+            if backup_dir.exists() and target.install_dir.exists():
+                shutil.rmtree(backup_dir, ignore_errors=True)
+
+        sync_launchers(target, matched_binary)
+
+    print(f"[{target.display_name}] Mis à jour vers {version} avec succès.")
+
+
+def process_tarball_target(
+    target: TarballTarget,
+    arch: str,
+    check_only: bool,
+    force: bool,
+    auto_mode: bool,
+    install_missing: bool,
+    state: dict[str, str],
+) -> int:
+    installed = target.install_dir.exists()
+    if not installed and not install_missing:
+        print(f"[{target.display_name}] Non installé ({target.install_dir}) — ignoré.")
+        return 0
+
+    current_version = target.version_reader(target.install_dir) if installed else None
+    try:
+        latest_version, execution_id = fetch_latest_release(target.releases_url)
+    except (urllib.error.URLError, RuntimeError, TimeoutError, json.JSONDecodeError) as exc:
+        print(f"[{target.display_name}] Erreur lors de la vérification : {exc}", file=sys.stderr)
+        return 1
+
+    current_label = current_version or ("non installé" if not installed else "inconnue")
+    needs_update = (
+        not installed
+        or force
+        or current_version is None
+        or parse_version(latest_version) > parse_version(current_version)
+    )
+
+    if not needs_update:
+        print(f"[{target.display_name}] À jour ({current_label}).")
+        return 0
+
+    print(f"[{target.display_name}] Mise à jour disponible : {current_label} -> {latest_version}")
+    if check_only:
+        return 0
+
+    if installed and is_app_running(target.install_dir):
+        msg = (
+            f"{target.display_name} est en cours d'exécution. "
+            f"Fermez l'application puis relancez 'update-antigravity' pour installer {latest_version}."
+        )
+        print(f"[{target.display_name}] ⚠️  {msg}")
+        state_key = f"notified_{target.key}"
+        if auto_mode and state.get(state_key) != latest_version:
+            send_notification(
+                f"{target.display_name} {latest_version} disponible",
+                "Fermez l'application puis lancez 'update-antigravity' (ou attendez la prochaine vérification).",
+            )
+            state[state_key] = latest_version
+            save_state(state)
+        return 0
+
+    try:
+        install_release(target, latest_version, execution_id, arch, quiet=auto_mode)
+    except (subprocess.CalledProcessError, OSError, RuntimeError) as exc:
+        print(f"[{target.display_name}] Échec de la mise à jour : {exc}", file=sys.stderr)
+        if auto_mode:
+            send_notification(
+                f"Échec MAJ {target.display_name}",
+                str(exc),
+                urgency="critical",
+            )
+        return 1
+
+    state.pop(f"notified_{target.key}", None)
+    save_state(state)
+    if auto_mode:
+        send_notification(
+            f"{target.display_name} mis à jour",
+            f"Version {latest_version} installée (projets et skills préservés).",
+        )
+    return 0
+
+
+def find_cli_binary(target: CliTarget) -> Path | None:
+    if target.local_bin_path.is_file() and os.access(target.local_bin_path, os.X_OK):
+        return target.local_bin_path
+    found = shutil.which(target.binary_name)
+    return Path(found) if found else None
+
+
+def install_cli(target: CliTarget, quiet: bool) -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f"{target.key}-", dir=CACHE_DIR) as tmp_str:
+        script_path = Path(tmp_str) / "install.sh"
+        print(f"[{target.display_name}] Téléchargement de l'installeur ({target.install_url})...")
+        curl_cmd = ["curl", "-fSL", "--retry", "3", "--connect-timeout", "15"]
+        curl_cmd.append("-sS" if quiet else "--progress-bar")
+        curl_cmd.extend(["-o", str(script_path), target.install_url])
+        subprocess.run(curl_cmd, check=True)
+
+        print(f"[{target.display_name}] Installation de {target.binary_name}...")
+        run_kwargs = (
+            {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
+            if quiet
+            else {}
+        )
+        subprocess.run(["bash", str(script_path)], check=True, **run_kwargs)
+
+    print(f"[{target.display_name}] Installé avec succès.")
+
+
+def process_cli_target(
+    target: CliTarget,
+    check_only: bool,
+    auto_mode: bool,
+    install_missing: bool,
+) -> int:
+    cli_bin = find_cli_binary(target)
+    if cli_bin is None:
+        if not install_missing:
+            print(f"[{target.display_name}] Non installé ({target.binary_name}) — ignoré.")
+            return 0
+        if check_only:
+            print(f"[{target.display_name}] Non installé — installation disponible ({target.install_url}).")
+            return 0
+        try:
+            install_cli(target, quiet=auto_mode)
+        except (subprocess.CalledProcessError, OSError) as exc:
+            detail = exc.stderr.strip() if isinstance(exc, subprocess.CalledProcessError) and exc.stderr else str(exc)
+            print(f"[{target.display_name}] Échec de l'installation : {detail}", file=sys.stderr)
+            if auto_mode:
+                send_notification(f"Échec installation {target.display_name}", detail, urgency="critical")
+            return 1
+        return 0
+
+    if check_only:
+        proc = subprocess.run(
+            [str(cli_bin), "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            err = proc.stderr.strip() or f"code de sortie {proc.returncode}"
+            print(f"[{target.display_name}] Erreur lors de la vérification : {err}", file=sys.stderr)
+            return 1
+        version = proc.stdout.strip() or "inconnue"
+        print(f"[{target.display_name}] Installé ({version}).")
+        return 0
+
+    print(f"[{target.display_name}] Vérification et mise à jour via '{cli_bin.name} update'...")
+    run_kwargs = (
+        {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
+        if auto_mode
+        else {}
+    )
+    proc = subprocess.run([str(cli_bin), "update"], check=False, **run_kwargs)
+    if proc.returncode != 0:
+        detail = (
+            (proc.stderr or proc.stdout or "").strip()
+            if auto_mode
+            else f"code de sortie {proc.returncode}"
+        )
+        print(f"[{target.display_name}] Échec de la mise à jour : {detail}", file=sys.stderr)
+        if auto_mode:
+            send_notification(f"Échec MAJ {target.display_name}", detail, urgency="critical")
+        return 1
+
+    print(f"[{target.display_name}] À jour.")
+    return 0
+
+
+def process_target(
+    target: Target,
+    arch: str,
+    check_only: bool,
+    force: bool,
+    auto_mode: bool,
+    install_missing: bool,
+    state: dict[str, str],
+) -> int:
+    if isinstance(target, TarballTarget):
+        return process_tarball_target(
+            target,
+            arch=arch,
+            check_only=check_only,
+            force=force,
+            auto_mode=auto_mode,
+            install_missing=install_missing,
+            state=state,
+        )
+    return process_cli_target(
+        target,
+        check_only=check_only,
+        auto_mode=auto_mode,
+        install_missing=install_missing,
+    )
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Installe et met à jour Antigravity (App, IDE et CLI) sans toucher à ~/.gemini ni ~/.config."
+    )
+    parser.add_argument(
+        "--only",
+        choices=["app", "ide", "cli", "all"],
+        default="all",
+        help="Cible à vérifier/installer/mettre à jour (défaut: all).",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Vérifie uniquement les versions disponibles sans télécharger ni installer.",
+    )
+    parser.add_argument(
+        "--install",
+        action="store_true",
+        help="Installe les cibles absentes au lieu de les ignorer.",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Réinstalle la dernière version même si elle est déjà installée.",
+    )
+    parser.add_argument(
+        "--auto",
+        action="store_true",
+        help="Mode silencieux pour systemd timer (notifications bureau si nécessaire).",
+    )
+    return parser.parse_args()
+
+
+def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    args = parse_args()
+    try:
+        arch = detect_arch()
+    except RuntimeError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    with LOCK_FILE.open("w", encoding="utf-8") as lock_fh:
+        try:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Une autre instance de update-antigravity est déjà en cours.")
+            return 0
+
+        selected = list(TARGETS.keys()) if args.only == "all" else [args.only]
+        state = load_state()
+        exit_code = 0
+        for key in selected:
+            rc = process_target(
+                TARGETS[key],
+                arch=arch,
+                check_only=args.check,
+                force=args.force,
+                auto_mode=args.auto,
+                install_missing=args.install,
+                state=state,
+            )
+            if rc != 0:
+                exit_code = rc
+        return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

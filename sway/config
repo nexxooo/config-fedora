@@ -242,9 +242,9 @@ bindsym $mod+r mode "resize"
 # the trick, it's all in the `wordexp(3)`.
 #
 include '$(/usr/libexec/sway/layered-include "/usr/share/sway/config.d/*.conf" "/etc/sway/config.d/*.conf" "${XDG_CONFIG_HOME:-$HOME/.config}/sway/config.d/*.conf")'
-#exec_always pkill -x waybar; \ systemctl --user import-environment; \ dbus-update-activation-environment --systemd DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP; \ sleep 1; \ env PATH=$PATH:/home/nexxo/.local/bin waybar
-exec_always sh -c 'killall waybar; sleep 2; env PATH=$PATH:/home/nexxo/.local/bin waybar'
-#exec env PATH=$PATH:/home/nexxo/.local/bin waybar
+exec swaync
+exec wl-paste --watch cliphist store
+exec_always sh -c 'pkill -x waybar || true; sleep 1; env PATH="$HOME/.local/bin:$PATH" waybar'
 
 
 

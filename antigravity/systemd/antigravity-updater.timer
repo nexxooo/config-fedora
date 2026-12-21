@@ -1,0 +1,10 @@
+[Unit]
+Description=Vérification périodique des mises à jour Antigravity
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

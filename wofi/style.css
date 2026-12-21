@@ -1,4 +1,4 @@
-@import '/home/nexxo/.config/wofi/gruvbox.css';
+@import url("gruvbox.css");
 
 * {
     font-family: 'Iosevka Nerd Font mono';

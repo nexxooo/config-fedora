@@ -292,8 +292,8 @@
 "custom/pomodoro": {
 	"format": "{}",
 	"return-type": "json",
-	"exec": "/home/nexxo/.local/bin/waybar-module-pomodoro",
-	"on-click": "/home/nexxo/.local/bin/waybar-module-pomodoro --autow --autob --no-work-icons toggle",
+	"exec": "waybar-module-pomodoro",
+	"on-click": "waybar-module-pomodoro --autow --autob --no-work-icons toggle",
 	"on-click-right": "waybar-module-pomodoro reset"
 },
 

@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Swiss Editorial Deck</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700;12..96,800&family=Heebo:wght@300;400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #F0F0F0;
+      --ink: #161616;
+      --muted: #C2C2C2;
+      --ink-soft: #5A5A5A;
+      --font-display: 'Bricolage Grotesque', system-ui, -apple-system, sans-serif;
+      --font-body: 'Heebo', system-ui, -apple-system, sans-serif;
+      --slide-w: 1600px;
+      --slide-h: 900px;
+      --pad-x: 84px;
+      --pad-y: 68px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #161616;
+      color: var(--ink);
+      font-family: var(--font-body);
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    /* Viewport & 16:9 Scaled Stage */
+    #viewport {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+    }
+
+    #stage {
+      position: relative;
+      width: var(--slide-w);
+      height: var(--slide-h);
+      background: var(--bg);
+      transform-origin: center center;
+      overflow: hidden;
+    }
+
+    /* Base Slide */
+    .slide {
+      position: absolute;
+      inset: 0;
+      width: var(--slide-w);
+      height: var(--slide-h);
+      padding: var(--pad-y) var(--pad-x);
+      background: var(--bg);
+      color: var(--ink);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 220ms ease;
+    }
+
+    .slide.active {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      z-index: 2;
+    }
+
+    /* Typography Primitives */
+    .t-hero {
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: 168px;
+      line-height: 0.92;
+      letter-spacing: -0.035em;
+      white-space: nowrap;
+      hyphens: none;
+    }
+
+    .t-title {
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: 96px;
+      line-height: 0.96;
+      letter-spacing: -0.03em;
+      hyphens: none;
+    }
+
+    .t-title-md {
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: 74px;
+      line-height: 0.98;
+      letter-spacing: -0.028em;
+      hyphens: none;
+    }
+
+    .t-prefix {
+      font-family: var(--font-display);
+      font-weight: 400;
+      font-size: 64px;
+      line-height: 1.05;
+      letter-spacing: -0.02em;
+    }
+
+    .t-num-xl {
+      font-family: var(--font-display);
+      font-weight: 400;
+      font-size: 152px;
+      line-height: 0.9;
+      letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .t-num-lg {
+      font-family: var(--font-display);
+      font-weight: 400;
+      font-size: 108px;
+      line-height: 0.95;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .t-num-sm {
+      font-family: var(--font-body);
+      font-weight: 400;
+      font-size: 28px;
+      letter-spacing: 0.02em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .t-heading {
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 32px;
+      line-height: 1.15;
+      letter-spacing: -0.015em;
+    }
+
+    .t-label {
+      font-family: var(--font-body);
+      font-weight: 400;
+      font-size: 24px;
+      line-height: 1.35;
+      color: var(--ink);
+    }
+
+    .t-meta {
+      font-family: var(--font-body);
+      font-weight: 400;
+      font-size: 20px;
+      line-height: 1.3;
+      color: var(--ink);
+    }
+
+    /* Keyword List (Never Prose) */
+    .kw-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .kw-list li {
+      font-family: var(--font-body);
+      font-size: 26px;
+      font-weight: 400;
+      line-height: 1.25;
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+    }
+
+    .kw-list li::before {
+      content: "—";
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .kw-pair {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .kw-pair strong {
+      font-weight: 700;
+    }
+
+    /* Progressive Reveal System */
+    [data-step] {
+      opacity: 0;
+      transform: translateY(14px);
+      transition: opacity 280ms var(--ease), transform 320ms var(--ease);
+    }
+
+    [data-step].is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    [data-step][data-reveal="bar"] {
+      opacity: 1;
+      transform: scaleX(0);
+      transform-origin: left center;
+      transition: transform 420ms var(--ease);
+    }
+
+    [data-step][data-reveal="bar"].is-visible {
+      transform: scaleX(1);
+    }
+
+    [data-step][data-reveal="bar-up"] {
+      opacity: 0;
+      transform: scaleY(0);
+      transform-origin: bottom center;
+      transition: opacity 220ms ease, transform 460ms var(--ease);
+    }
+
+    [data-step][data-reveal="bar-up"].is-visible {
+      opacity: 1;
+      transform: scaleY(1);
+    }
+
+    /* Segmented 10-Block Meter (Slide 13 Archetype) */
+    .meter-bars {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+
+    .meter-bar {
+      width: 22px;
+      height: 76px;
+      border: 1.5px solid var(--ink);
+      background: transparent;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .meter-bar.filled::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: var(--ink);
+      transform: scaleY(0);
+      transform-origin: bottom;
+      transition: transform 240ms var(--ease);
+      transition-delay: calc(var(--i, 0) * 35ms);
+    }
+
+    .is-visible .meter-bar.filled::after,
+    .slide.active .meter-item:not([data-step]) .meter-bar.filled::after {
+      transform: scaleY(1);
+    }
+
+    /* Minimalist Table & Gantt Grid */
+    .swiss-grid {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+
+    .swiss-grid th,
+    .swiss-grid td {
+      border: 1px solid var(--ink);
+      padding: 12px 16px;
+      font-size: 20px;
+      text-align: left;
+      vertical-align: middle;
+    }
+
+    .swiss-grid th {
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 22px;
+      text-align: center;
+    }
+
+    .gantt-cell {
+      padding: 0 !important;
+      position: relative;
+    }
+
+    .gantt-bar {
+      background: var(--ink);
+      color: var(--bg);
+      font-size: 19px;
+      font-weight: 400;
+      padding: 12px 16px;
+      height: 100%;
+      display: flex;
+      align-items: center;
+    }
+
+    /* Layout Helpers */
+    .layout-cover {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .cover-top {
+      display: flex;
+      justify-content: flex-end;
+      gap: 120px;
+    }
+    .cover-mid {
+      margin-left: 52%;
+      max-width: 460px;
+    }
+
+    .layout-divider {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .divider-num {
+      align-self: flex-end;
+      padding-right: 40px;
+      padding-top: 24px;
+    }
+
+    .layout-toc {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      grid-template-rows: auto auto auto;
+      row-gap: 64px;
+      column-gap: 48px;
+      align-content: space-between;
+      height: 100%;
+    }
+    .toc-title {
+      grid-column: 1 / 3;
+      grid-row: 3;
+      align-self: end;
+    }
+    .toc-item {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .layout-focus {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      height: 100%;
+    }
+    .focus-content {
+      grid-column: 2;
+      grid-row: 1;
+      align-self: start;
+      padding-top: 12px;
+    }
+    .focus-title {
+      grid-column: 1;
+      grid-row: 2;
+      align-self: end;
+    }
+
+    .layout-timeline {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .timeline-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 48px;
+      position: relative;
+      padding-bottom: 40px;
+    }
+    .timeline-rule {
+      grid-column: 1 / -1;
+      height: 1.5px;
+      background: var(--ink);
+      margin: -28px 0 -20px 0;
+    }
+
+    .layout-two-ideas {
+      display: grid;
+      grid-template-columns: 36% 1fr;
+      gap: 80px;
+      height: 100%;
+      align-items: center;
+    }
+    .two-ideas-right {
+      display: flex;
+      flex-direction: column;
+      gap: 88px;
+    }
+
+    .layout-three-highlights {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .highlights-cols {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 64px;
+    }
+    .highlights-title {
+      align-self: flex-end;
+    }
+
+    .layout-numbered-stack {
+      display: grid;
+      grid-template-columns: 40% 1fr;
+      gap: 72px;
+      height: 100%;
+      align-items: center;
+    }
+    .stack-list {
+      display: flex;
+      flex-direction: column;
+      gap: 44px;
+    }
+    .stack-row {
+      display: grid;
+      grid-template-columns: 64px 1fr;
+      align-items: baseline;
+    }
+
+    .layout-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: 1fr 1fr;
+      gap: 48px;
+      height: 100%;
+    }
+    .metrics-header {
+      grid-column: 1 / 3;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .metric-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      gap: 14px;
+    }
+
+    .layout-meters {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .meters-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      row-gap: 64px;
+      column-gap: 84px;
+      margin-bottom: 24px;
+    }
+    .meter-item {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 36px;
+      align-items: start;
+    }
+
+    .layout-closing {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .closing-contact {
+      margin-left: 52%;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .closing-hero {
+      align-self: flex-end;
+      text-align: right;
+    }
+
+    /* Subtle HUD (Hidden in Print) */
+    #hud {
+      position: fixed;
+      bottom: 18px;
+      right: 24px;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-family: var(--font-body);
+      font-size: 13px;
+      color: var(--ink-soft);
+      opacity: 0.45;
+      transition: opacity 200ms ease;
+    }
+    #hud:hover { opacity: 1; }
+    #progress-bar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      height: 3px;
+      background: var(--ink);
+      width: 0%;
+      z-index: 20;
+      transition: width 260ms var(--ease);
+    }
+
+    /* Presenter Notes Drawer (Toggle with N) */
+    aside.notes { display: none; }
+    #notes-panel {
+      position: fixed;
+      left: 24px;
+      bottom: 24px;
+      max-width: 560px;
+      background: var(--ink);
+      color: var(--bg);
+      padding: 18px 22px;
+      font-size: 15px;
+      line-height: 1.5;
+      z-index: 30;
+      display: none;
+    }
+    #notes-panel.open { display: block; }
+    #notes-panel .notes-tag {
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    /* Overview Grid Mode (Toggle with G) */
+    body.overview-mode {
+      overflow-y: auto;
+      background: #1C1C1C;
+    }
+    body.overview-mode #viewport {
+      height: auto;
+      min-height: 100vh;
+      padding: 40px;
+      display: block;
+    }
+    body.overview-mode #stage {
+      width: 100%;
+      height: auto;
+      transform: none !important;
+      background: transparent;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+      gap: 28px;
+      overflow: visible;
+    }
+    body.overview-mode .slide {
+      position: relative;
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      cursor: pointer;
+      transform-origin: top left;
+      width: var(--slide-w);
+      height: var(--slide-h);
+      zoom: 0.24;
+      outline: 8px solid transparent;
+    }
+    body.overview-mode .slide.active {
+      outline-color: #FFFFFF;
+    }
+    body.overview-mode .slide [data-step] {
+      opacity: 1 !important;
+      transform: none !important;
+    }
+    body.overview-mode .meter-bar.filled::after {
+      transform: scaleY(1) !important;
+    }
+
+    /* Print / PDF Export */
+    @page {
+      size: 1600px 900px;
+      margin: 0;
+    }
+    @media print {
+      html, body {
+        background: var(--bg);
+        overflow: visible;
+        height: auto;
+      }
+      #hud, #progress-bar, #notes-panel { display: none !important; }
+      #viewport { display: block; width: auto; height: auto; }
+      #stage {
+        transform: none !important;
+        width: auto;
+        height: auto;
+        overflow: visible;
+      }
+      .slide {
+        position: relative !important;
+        opacity: 1 !important;
+        visibility: visible !important;
+        page-break-after: always;
+        break-after: page;
+      }
+      [data-step] {
+        opacity: 1 !important;
+        transform: none !important;
+      }
+      .meter-bar.filled::after {
+        transform: scaleY(1) !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <main id="stage">
+      <!-- Example Slide 1: Cover -->
+      <section class="slide layout-cover active">
+        <div class="cover-top">
+          <span class="t-meta">Organisation</span>
+          <span class="t-meta">2026</span>
+        </div>
+        <div class="cover-mid" data-step="1">
+          <p class="t-heading">Sous-titre concis</p>
+        </div>
+        <div>
+          <div class="t-prefix">Sujet</div>
+          <div class="t-hero">principal</div>
+        </div>
+        <aside class="notes">Accroche orale d'ouverture : contextualiser le sujet en 20 secondes.</aside>
+      </section>
+
+      <!-- Example Slide 2: Three Highlights (Progressive Reveal) -->
+      <section class="slide layout-three-highlights">
+        <div class="highlights-cols">
+          <div data-step="1">
+            <div class="t-num-lg">01</div>
+            <h2 class="t-heading" style="margin: 18px 0 14px;">Premier axe</h2>
+            <ul class="kw-list">
+              <li>Mot-clé fort</li>
+              <li>Impact mesurable</li>
+            </ul>
+          </div>
+          <div data-step="2">
+            <div class="t-num-lg">02</div>
+            <h2 class="t-heading" style="margin: 18px 0 14px;">Deuxième axe</h2>
+            <ul class="kw-list">
+              <li>Point de friction</li>
+              <li>Levier direct</li>
+            </ul>
+          </div>
+          <div data-step="3">
+            <div class="t-num-lg">03</div>
+            <h2 class="t-heading" style="margin: 18px 0 14px;">Troisième axe</h2>
+            <ul class="kw-list">
+              <li>Résultat cible</li>
+              <li>Horizon Q3</li>
+            </ul>
+          </div>
+        </div>
+        <h1 class="t-title highlights-title">Trois priorités</h1>
+        <aside class="notes">Développer chaque pilier à l'oral au moment où il apparaît à l'écran.</aside>
+      </section>
+    </main>
+  </div>
+
+  <div id="progress-bar"></div>
+  <div id="hud">
+    <span id="slide-counter">01 / 02</span>
+    <span>·</span>
+    <span>→ étape · G grille · N notes · A tout</span>
+  </div>
+  <div id="notes-panel">
+    <div class="notes-tag">Notes présentateur</div>
+    <div id="notes-body"></div>
+  </div>
+
+  <script>
+    (function () {
+      const stage = document.getElementById('stage');
+      const slides = Array.from(document.querySelectorAll('.slide'));
+      const counter = document.getElementById('slide-counter');
+      const progress = document.getElementById('progress-bar');
+      const notesPanel = document.getElementById('notes-panel');
+      const notesBody = document.getElementById('notes-body');
+
+      let currentSlide = 0;
+      let currentStep = 0;
+
+      function fitStage() {
+        if (document.body.classList.contains('overview-mode')) return;
+        const scale = Math.min(window.innerWidth / 1600, window.innerHeight / 900);
+        stage.style.transform = `scale(${scale})`;
+      }
+
+      function getStepLevels(slideEl) {
+        const els = Array.from(slideEl.querySelectorAll('[data-step]'));
+        const levels = [...new Set(els.map(el => Number(el.dataset.step) || 1))].sort((a, b) => a - b);
+        return { els, levels };
+      }
+
+      function render() {
+        slides.forEach((s, i) => s.classList.toggle('active', i === currentSlide));
+        const active = slides[currentSlide];
+        const { els, levels } = getStepLevels(active);
+        const visibleThreshold = currentStep === 0 ? 0 : levels[currentStep - 1];
+
+        els.forEach(el => {
+          const stepNum = Number(el.dataset.step) || 1;
+          el.classList.toggle('is-visible', stepNum <= visibleThreshold);
+        });
+
+        const pad = n => String(n).padStart(2, '0');
+        counter.textContent = `${pad(currentSlide + 1)} / ${pad(slides.length)}`;
+        progress.style.width = `${((currentSlide + 1) / slides.length) * 100}%`;
+
+        const noteEl = active.querySelector('aside.notes');
+        notesBody.textContent = noteEl ? noteEl.textContent.trim() : 'Aucune note pour cette slide.';
+      }
+
+      function goToSlide(index, revealAll = false) {
+        currentSlide = Math.max(0, Math.min(slides.length - 1, index));
+        const { levels } = getStepLevels(slides[currentSlide]);
+        currentStep = revealAll ? levels.length : 0;
+        render();
+      }
+
+      function next() {
+        const { levels } = getStepLevels(slides[currentSlide]);
+        if (currentStep < levels.length) {
+          currentStep++;
+          render();
+        } else if (currentSlide < slides.length - 1) {
+          goToSlide(currentSlide + 1, false);
+        }
+      }
+
+      function prev() {
+        if (currentStep > 0) {
+          currentStep--;
+          render();
+        } else if (currentSlide > 0) {
+          goToSlide(currentSlide - 1, true);
+        }
+      }
+
+      function revealAllCurrent() {
+        const { levels } = getStepLevels(slides[currentSlide]);
+        currentStep = levels.length;
+        render();
+      }
+
+      window.addEventListener('resize', fitStage);
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown' || e.key === 'Enter') {
+          if (document.body.classList.contains('overview-mode')) return;
+          e.preventDefault();
+          next();
+        } else if (e.key === 'ArrowLeft' || e.key === 'Backspace' || e.key === 'PageUp') {
+          if (document.body.classList.contains('overview-mode')) return;
+          e.preventDefault();
+          prev();
+        } else if (e.key.toLowerCase() === 'a') {
+          revealAllCurrent();
+        } else if (e.key.toLowerCase() === 'n') {
+          notesPanel.classList.toggle('open');
+        } else if (e.key.toLowerCase() === 'g') {
+          document.body.classList.toggle('overview-mode');
+          fitStage();
+        } else if (e.key.toLowerCase() === 'f') {
+          if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+          else document.exitFullscreen().catch(() => {});
+        } else if (e.key === 'Escape' && document.body.classList.contains('overview-mode')) {
+          document.body.classList.remove('overview-mode');
+          fitStage();
+        }
+      });
+
+      stage.addEventListener('click', (e) => {
+        if (document.body.classList.contains('overview-mode')) {
+          const clickedSlide = e.target.closest('.slide');
+          if (clickedSlide) {
+            currentSlide = slides.indexOf(clickedSlide);
+            currentStep = 0;
+            document.body.classList.remove('overview-mode');
+            fitStage();
+            render();
+          }
+          return;
+        }
+        next();
+      });
+
+      // Initialize segmented meters stagger indices
+      document.querySelectorAll('.meter-bars').forEach(group => {
+        let filledIndex = 0;
+        group.querySelectorAll('.meter-bar.filled').forEach(bar => {
+          bar.style.setProperty('--i', filledIndex++);
+        });
+      });
+
+      fitStage();
+      render();
+    })();
+  </script>
+</body>
+</html>

@@ -1,9 +1,11 @@
-steam 
+steam
 discord
-neovim 
+neovim
 kitty
 fastfetch
 zsh
 luarocks
-gnome-tweaks
 btop
+git
+curl
+unzip

@@ -149,4 +149,4 @@ fastfetch
 
 
 
-export PATH=$PATH:/home/nexxo/.spicetify
+export PATH="$PATH:$HOME/.spicetify"
