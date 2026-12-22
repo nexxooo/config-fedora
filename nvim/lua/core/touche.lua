@@ -1,24 +1,46 @@
-local builtin = require("telescope.builtin")
-vim.keymap.set("n", "<leader>tf", builtin.find_files, { desc = "find file" })
-vim.keymap.set("n", "<leader>tg", builtin.live_grep, { desc = "grep" })
-vim.keymap.set("n", "<leader>tb", "<cmd>Telescope buffers<CR>", { desc = "buffer" })
+-- Telescope
+vim.keymap.set("n", "<leader>tf", function()
+  require("telescope.builtin").find_files()
+end, { desc = "find file" })
+vim.keymap.set("n", "<leader>tg", function()
+  require("telescope.builtin").live_grep()
+end, { desc = "grep" })
+vim.keymap.set("n", "<leader>tb", function()
+  require("telescope.builtin").buffers()
+end, { desc = "buffer" })
 
 -- Navigation entre fenêtres
-vim.keymap.set("n", "<C-h>", require("smart-splits").move_cursor_left)
-vim.keymap.set("n", "<C-j>", require("smart-splits").move_cursor_down)
-vim.keymap.set("n", "<C-k>", require("smart-splits").move_cursor_up)
-vim.keymap.set("n", "<C-l>", require("smart-splits").move_cursor_right)
+vim.keymap.set("n", "<C-h>", function()
+  require("smart-splits").move_cursor_left()
+end, { desc = "Move to left split" })
+vim.keymap.set("n", "<C-j>", function()
+  require("smart-splits").move_cursor_down()
+end, { desc = "Move to lower split" })
+vim.keymap.set("n", "<C-k>", function()
+  require("smart-splits").move_cursor_up()
+end, { desc = "Move to upper split" })
+vim.keymap.set("n", "<C-l>", function()
+  require("smart-splits").move_cursor_right()
+end, { desc = "Move to right split" })
 
 -- Redimensionner
-vim.keymap.set("n", "<A-h>", require("smart-splits").resize_left)
-vim.keymap.set("n", "<A-j>", require("smart-splits").resize_down)
-vim.keymap.set("n", "<A-k>", require("smart-splits").resize_up)
-vim.keymap.set("n", "<A-l>", require("smart-splits").resize_right)
+vim.keymap.set("n", "<A-h>", function()
+  require("smart-splits").resize_left()
+end, { desc = "Resize split left" })
+vim.keymap.set("n", "<A-j>", function()
+  require("smart-splits").resize_down()
+end, { desc = "Resize split down" })
+vim.keymap.set("n", "<A-k>", function()
+  require("smart-splits").resize_up()
+end, { desc = "Resize split up" })
+vim.keymap.set("n", "<A-l>", function()
+  require("smart-splits").resize_right()
+end, { desc = "Resize split right" })
 
---fichier--
-vim.keymap.set("n", "<leader>e", ":Neotree filesystem reveal left<CR>", { desc = "search" })
+-- Explorateur de fichiers
+vim.keymap.set("n", "<leader>e", "<cmd>Neotree toggle filesystem reveal left<CR>", { desc = "explorer" })
 
---formatage--
+-- Formatage
 vim.keymap.set("n", "<leader>f", function()
-  require("conform").format({ lsp_fallback = true })
+  require("conform").format({ lsp_format = "fallback" })
 end, { desc = "Formatage du fichier" })

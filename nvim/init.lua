@@ -1,5 +1,10 @@
-vim.g.mapleader = " " 
-vim.o.number = true 
+vim.g.mapleader = " "
+vim.g.maplocalleader = "\\"
+
+vim.opt.number = true
+vim.opt.scrolloff = 18
+vim.opt.wrap = false
+vim.opt.clipboard = "unnamedplus"
 
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not (vim.uv or vim.loop).fs_stat(lazypath) then
@@ -17,21 +22,18 @@ if not (vim.uv or vim.loop).fs_stat(lazypath) then
 end
 vim.opt.rtp:prepend(lazypath)
 
-
-local opts = {} 
-
 require("lazy").setup("plugins")
-vim.opt.scrolloff = 18
 
-vim.keymap.set('n','<leader>bv',':vs<CR>',{desc ="buffer verticale"})
-vim.keymap.set('n','<leader>bh',':sp<CR>',{desc ="buffer horizontale"})
-vim.keymap.set('n','<leader>bt',':term<CR>',{desc ="terminale"})
+vim.keymap.set("n", "<leader>bv", ":vs<CR>", { desc = "buffer vertical" })
+vim.keymap.set("n", "<leader>bh", ":sp<CR>", { desc = "buffer horizontal" })
+vim.keymap.set("n", "<leader>bt", ":term<CR>", { desc = "terminal" })
 
-vim.cmd([[
-  autocmd TermOpen * tnoremap <buffer> <Esc> <C-\><C-n>
-]])
+vim.api.nvim_create_autocmd("TermOpen", {
+  group = vim.api.nvim_create_augroup("term_escape", { clear = true }),
+  callback = function(args)
+    vim.keymap.set("t", "<Esc>", [[<C-\><C-n>]], { buffer = args.buf, desc = "Exit terminal mode" })
+  end,
+})
 
-vim.opt.wrap= false 
-vim.opt.clipboard = "unnamedplus"
 require("core.lsp")
 require("core.touche")

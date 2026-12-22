@@ -3,18 +3,16 @@ return {
   dependencies = {
     "nvim-lua/plenary.nvim",
     "nvim-treesitter/nvim-treesitter",
-    "nvim-telescope/telescope.nvim", -- Optionnel, mais recommandé pour l'UI
+    "nvim-telescope/telescope.nvim",
   },
-  config = function()
-    require("codecompanion").setup({
-      -- Définition des stratégies par défaut
-      strategies = {
-        chat = { adapter = "gemini" },
-        inline = { adapter = "gemini" },
-        agent = { adapter = "gemini" },
-      },
-      -- Configuration de l'adaptateur Gemini
-      adapters = {
+  opts = {
+    interactions = {
+      chat = { adapter = "gemini" },
+      inline = { adapter = "gemini" },
+      cmd = { adapter = "gemini" },
+    },
+    adapters = {
+      http = {
         gemini = function()
           return require("codecompanion.adapters").extend("gemini", {
             env = {
@@ -22,13 +20,12 @@ return {
             },
             schema = {
               model = {
-                -- On force le modèle le plus puissant pour le code
-                default = "gemini-3-flash",
+                default = "gemini-3.5-flash",
               },
             },
           })
         end,
       },
-    })
-  end,
+    },
+  },
 }

@@ -1,16 +1,13 @@
 return {
-	"stevearc/conform.nvim",
-	opts={},
-	config = function()
-		require("conform").setup({
-			formatters_by_ft={
-				lua={"stylua"},
-				csharp={"csharpier"},
-				java={"jdtls"},
-				python={"ruff"}
-		}})
-
-	end,
+  "stevearc/conform.nvim",
+  opts = {
+    default_format_opts = {
+      lsp_format = "fallback",
+    },
+    formatters_by_ft = {
+      lua = { "stylua" },
+      cs = { "csharpier" },
+      python = { "ruff_format" },
+    },
+  },
 }
-
-
