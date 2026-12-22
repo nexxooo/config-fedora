@@ -38,7 +38,7 @@ vim.keymap.set("n", "<A-l>", function()
 end, { desc = "Resize split right" })
 
 -- Explorateur de fichiers
-vim.keymap.set("n", "<leader>e", "<cmd>Neotree toggle filesystem reveal left<CR>", { desc = "explorer" })
+vim.keymap.set("n", "<leader>e", "<cmd>Neotree filesystem reveal left<CR>", { desc = "explorer" })
 
 -- Formatage
 vim.keymap.set("n", "<leader>f", function()
