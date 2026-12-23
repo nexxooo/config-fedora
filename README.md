@@ -1,6 +1,6 @@
-# Gruvbox dotfiles for Fedora
+# dotfiles for Fedora
 
-Fedora dotfiles for Sway and GNOME using a Gruvbox palette.
+Fedora dotfiles for Sway and GNOME.
 
 ![Sway desktop preview](asset/image.png)
 
