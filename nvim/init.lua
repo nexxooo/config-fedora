@@ -37,3 +37,5 @@ vim.api.nvim_create_autocmd("TermOpen", {
 })
 
 require("core.touche")
+require("core.artisan").setup()
+require("core.uml").setup()

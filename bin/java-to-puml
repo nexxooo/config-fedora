@@ -1,0 +1,1041 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+
+
+PRIMITIVE_TYPE_MAP: dict[str, str] = {
+    "int": "Integer",
+    "Integer": "Integer",
+    "long": "Integer",
+    "Long": "Integer",
+    "short": "Integer",
+    "Short": "Integer",
+    "byte": "Integer",
+    "Byte": "Integer",
+    "double": "Real",
+    "Double": "Real",
+    "float": "Real",
+    "Float": "Real",
+    "boolean": "Boolean",
+    "Boolean": "Boolean",
+    "String": "String",
+    "char": "String",
+    "Character": "String",
+}
+
+SINGLE_ARG_CONTAINERS: frozenset[str] = frozenset(
+    {
+        "List",
+        "ArrayList",
+        "LinkedList",
+        "Set",
+        "HashSet",
+        "LinkedHashSet",
+        "TreeSet",
+        "Collection",
+        "Iterable",
+        "Queue",
+        "Deque",
+        "ArrayDeque",
+        "PriorityQueue",
+        "Vector",
+        "Stack",
+    }
+)
+
+MAP_CONTAINERS: frozenset[str] = frozenset(
+    {
+        "Map",
+        "HashMap",
+        "LinkedHashMap",
+        "TreeMap",
+        "ConcurrentHashMap",
+        "Hashtable",
+    }
+)
+
+IGNORED_DIRS: frozenset[str] = frozenset(
+    {
+        ".git",
+        ".idea",
+        "out",
+        "bin",
+        "build",
+        "target",
+        "node_modules",
+    }
+)
+
+TEST_DIRS: frozenset[str] = frozenset({"test", "tests"})
+
+VISIBILITY_MAP: dict[str, str] = {
+    "public": "+",
+    "private": "-",
+    "protected": "#",
+}
+
+MODIFIER_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "public",
+        "private",
+        "protected",
+        "static",
+        "final",
+        "abstract",
+        "synchronized",
+        "native",
+        "strictfp",
+        "transient",
+        "volatile",
+        "default",
+        "sealed",
+        "non-sealed",
+    }
+)
+
+TYPE_KEYWORDS: frozenset[str] = frozenset({"class", "interface", "enum", "record"})
+
+STEREOTYPE_MAP: dict[str, str] = {
+    "abstract class": " <<abstract>>",
+    "interface": " <<interface>>",
+    "enum": " <<enumerate>>",
+    "class": "",
+}
+
+HEADER_LINES: tuple[str, ...] = (
+    "@startuml",
+    "skinparam classAttributeIconSize 0",
+    "skinparam classFontStyle Bold",
+    "skinparam style strictuml",
+    "hide empty members",
+)
+
+
+@dataclass(frozen=True)
+class Parameter:
+    name: str
+    raw_type: str
+
+
+@dataclass(frozen=True)
+class Field:
+    name: str
+    raw_type: str
+    visibility: str
+    is_static: bool = False
+
+
+@dataclass(frozen=True)
+class Method:
+    name: str
+    return_type: str | None
+    params: tuple[Parameter, ...]
+    visibility: str
+    is_static: bool = False
+    is_abstract: bool = False
+    is_constructor: bool = False
+
+
+@dataclass(frozen=True)
+class JavaType:
+    name: str
+    package: str
+    kind: str
+    extends: tuple[str, ...] = ()
+    implements: tuple[str, ...] = ()
+    enum_constants: tuple[str, ...] = ()
+    fields: tuple[Field, ...] = ()
+    methods: tuple[Method, ...] = ()
+
+
+@dataclass(frozen=True)
+class MappedType:
+    uml_type: str
+    base_type: str
+    is_collection: bool
+
+
+def strip_java_noise(source: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(source)
+
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i < n:
+                if source[i] == "*" and i + 1 < n and source[i + 1] == "/":
+                    i += 2
+                    break
+                if source[i] == "\n":
+                    out.append("\n")
+                i += 1
+            out.append(" ")
+            continue
+
+        if source.startswith('"""', i):
+            i += 3
+            out.append('""')
+            while i < n:
+                if source[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if source.startswith('"""', i):
+                    i += 3
+                    break
+                if source[i] == "\n":
+                    out.append("\n")
+                i += 1
+            continue
+
+        if ch == '"':
+            i += 1
+            out.append('""')
+            while i < n:
+                if source[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if source[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            continue
+
+        if ch == "'":
+            i += 1
+            out.append("''")
+            while i < n:
+                if source[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if source[i] == "'":
+                    i += 1
+                    break
+                i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def find_matching_delim(text: str, start: int, open_ch: str, close_ch: str) -> int:
+    depth = 0
+    i = start
+    n = len(text)
+    while i < n:
+        if text[i] == open_ch:
+            depth += 1
+        elif text[i] == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def split_top_level(text: str, sep: str = ",") -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    paren = brace = angle = bracket = 0
+
+    for ch in text:
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace = max(0, brace - 1)
+        elif ch == "<":
+            angle += 1
+        elif ch == ">":
+            angle = max(0, angle - 1)
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket = max(0, bracket - 1)
+
+        if ch == sep and paren == 0 and brace == 0 and angle == 0 and bracket == 0:
+            parts.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def strip_annotations(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+
+    while i < n:
+        if text[i] == "@":
+            match = re.match(r"@\s*([A-Za-z_$][\w.$]*)", text[i:])
+            if match and match.group(1) != "interface":
+                i += match.end()
+                j = i
+                while j < n and text[j].isspace():
+                    j += 1
+                if j < n and text[j] == "(":
+                    close = find_matching_delim(text, j, "(", ")")
+                    if close != -1:
+                        i = close + 1
+                out.append(" ")
+                continue
+        out.append(text[i])
+        i += 1
+
+    return "".join(out)
+
+
+def strip_generic_args(type_str: str) -> str:
+    out: list[str] = []
+    depth = 0
+    for ch in type_str:
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            out.append(ch)
+    return "".join(out).strip()
+
+
+def simple_name(qualified: str) -> str:
+    cleaned = strip_generic_args(qualified).strip()
+    return cleaned.rsplit(".", 1)[-1].strip()
+
+
+def map_java_type(raw_type: str) -> MappedType:
+    cleaned = strip_annotations(raw_type).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+
+    is_collection = False
+
+    if cleaned.endswith("..."):
+        cleaned = cleaned[:-3].strip()
+        is_collection = True
+
+    while cleaned.endswith("[]"):
+        cleaned = cleaned[:-2].strip()
+        is_collection = True
+
+    cleaned = re.sub(r"^\?\s+(?:extends|super)\s+", "", cleaned).strip()
+    if cleaned == "?":
+        cleaned = "Object"
+
+    generic_start = cleaned.find("<")
+    if generic_start != -1 and cleaned.endswith(">"):
+        outer_raw = cleaned[:generic_start].strip()
+        outer_simple = simple_name(outer_raw)
+        inner = cleaned[generic_start + 1 : -1].strip()
+        args = split_top_level(inner, ",")
+
+        if outer_simple in SINGLE_ARG_CONTAINERS:
+            elem = args[0] if args else "Object"
+            nested = map_java_type(elem)
+            uml = f"{nested.uml_type[:-3]}[*]" if nested.uml_type.endswith("[*]") else f"{nested.uml_type}[*]"
+            return MappedType(uml_type=uml, base_type=nested.base_type, is_collection=True)
+
+        if outer_simple in MAP_CONTAINERS:
+            val = args[1] if len(args) >= 2 else (args[0] if args else "Object")
+            nested = map_java_type(val)
+            uml = f"{nested.uml_type[:-3]}[*]" if nested.uml_type.endswith("[*]") else f"{nested.uml_type}[*]"
+            return MappedType(uml_type=uml, base_type=nested.base_type, is_collection=True)
+
+        if outer_simple == "Optional" and args:
+            nested = map_java_type(args[0])
+            if is_collection:
+                uml = f"{nested.uml_type[:-3]}[*]" if nested.uml_type.endswith("[*]") else f"{nested.uml_type}[*]"
+                return MappedType(uml_type=uml, base_type=nested.base_type, is_collection=True)
+            return nested
+
+        mapped_args = ", ".join(map_java_type(arg).uml_type for arg in args)
+        uml_base = PRIMITIVE_TYPE_MAP.get(outer_simple, outer_simple)
+        uml = f"{uml_base}<{mapped_args}>"
+        if is_collection:
+            uml = f"{uml}[*]"
+        return MappedType(uml_type=uml, base_type=outer_simple, is_collection=is_collection)
+
+    base = simple_name(cleaned)
+    if base in SINGLE_ARG_CONTAINERS or base in MAP_CONTAINERS:
+        return MappedType(uml_type="Object[*]", base_type="Object", is_collection=True)
+
+    uml = PRIMITIVE_TYPE_MAP.get(base, base)
+    if is_collection:
+        uml = f"{uml}[*]"
+    return MappedType(uml_type=uml, base_type=base, is_collection=is_collection)
+
+
+def parse_parameters(param_list: str) -> tuple[Parameter, ...]:
+    cleaned = strip_annotations(param_list).strip()
+    if not cleaned:
+        return ()
+
+    params: list[Parameter] = []
+    for part in split_top_level(cleaned, ","):
+        item = part.strip()
+        if not item:
+            continue
+        item = re.sub(r"\bfinal\b", " ", item).strip()
+        item = re.sub(r"\s+", " ", item)
+
+        trailing_brackets = ""
+        m_arr = re.search(r"(\s*\[\s*\])+$", item)
+        if m_arr:
+            trailing_brackets = re.sub(r"\s+", "", m_arr.group(0))
+            item = item[: m_arr.start()].strip()
+
+        m_name = re.search(r"([A-Za-z_$][\w$]*)$", item)
+        if not m_name:
+            continue
+        name = m_name.group(1)
+        raw_type = item[: m_name.start()].strip() + trailing_brackets
+        if raw_type:
+            params.append(Parameter(name=name, raw_type=raw_type))
+
+    return tuple(params)
+
+
+def extract_modifiers_and_rest(header: str) -> tuple[list[str], str]:
+    text = strip_annotations(header).strip()
+    modifiers: list[str] = []
+
+    while text:
+        m = re.match(r"^(non-sealed|[A-Za-z_$][\w$]*)\b", text)
+        if m and m.group(1) in MODIFIER_KEYWORDS:
+            modifiers.append(m.group(1))
+            text = text[m.end() :].lstrip()
+            continue
+        if text.startswith("<"):
+            close = find_matching_delim(text, 0, "<", ">")
+            if close != -1:
+                text = text[close + 1 :].lstrip()
+                continue
+        break
+
+    return modifiers, text
+
+
+def resolve_visibility(modifiers: list[str], default: str = "~") -> str:
+    for mod in modifiers:
+        if mod in VISIBILITY_MAP:
+            return VISIBILITY_MAP[mod]
+    return default
+
+
+def parse_type_list(clause: str) -> tuple[str, ...]:
+    names: list[str] = []
+    for entry in split_top_level(clause, ","):
+        name = simple_name(entry)
+        if name and name != "Object":
+            names.append(name)
+    return tuple(names)
+
+
+def parse_type_header(header: str) -> tuple[str, str, tuple[str, ...], tuple[str, ...], tuple[Field, ...]] | None:
+    cleaned = strip_annotations(header).strip()
+    if "@interface" in cleaned:
+        return None
+
+    modifiers, rest = extract_modifiers_and_rest(cleaned)
+    m_kind = re.match(r"^(class|interface|enum|record)\s+([A-Za-z_$][\w$]*)", rest)
+    if not m_kind:
+        return None
+
+    raw_kind = m_kind.group(1)
+    name = m_kind.group(2)
+    tail = rest[m_kind.end() :].lstrip()
+
+    if tail.startswith("<"):
+        close = find_matching_delim(tail, 0, "<", ">")
+        if close != -1:
+            tail = tail[close + 1 :].lstrip()
+
+    record_fields: tuple[Field, ...] = ()
+    if raw_kind == "record" and tail.startswith("("):
+        close = find_matching_delim(tail, 0, "(", ")")
+        if close != -1:
+            rec_params = parse_parameters(tail[1:close])
+            record_fields = tuple(
+                Field(name=p.name, raw_type=p.raw_type, visibility="-", is_static=False)
+                for p in rec_params
+            )
+            tail = tail[close + 1 :].lstrip()
+
+    tail = re.sub(r"\bpermits\b.*$", "", tail, flags=re.DOTALL).strip()
+
+    extends_types: tuple[str, ...] = ()
+    implements_types: tuple[str, ...] = ()
+
+    m_ext = re.search(r"\bextends\b", tail)
+    m_imp = re.search(r"\bimplements\b", tail)
+
+    if m_ext and m_imp:
+        if m_ext.start() < m_imp.start():
+            extends_types = parse_type_list(tail[m_ext.end() : m_imp.start()])
+            implements_types = parse_type_list(tail[m_imp.end() :])
+        else:
+            implements_types = parse_type_list(tail[m_imp.end() : m_ext.start()])
+            extends_types = parse_type_list(tail[m_ext.end() :])
+    elif m_ext:
+        extends_types = parse_type_list(tail[m_ext.end() :])
+    elif m_imp:
+        implements_types = parse_type_list(tail[m_imp.end() :])
+
+    if raw_kind == "class" and "abstract" in modifiers:
+        kind = "abstract class"
+    elif raw_kind == "record":
+        kind = "class"
+    else:
+        kind = raw_kind
+
+    return kind, name, extends_types, implements_types, record_fields
+
+
+def parse_enum_constants(body: str) -> tuple[tuple[str, ...], str]:
+    paren = brace = 0
+    semi_idx = -1
+    for i, ch in enumerate(body):
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace = max(0, brace - 1)
+        elif ch == ";" and paren == 0 and brace == 0:
+            semi_idx = i
+            break
+
+    const_section = body if semi_idx == -1 else body[:semi_idx]
+    rest = "" if semi_idx == -1 else body[semi_idx + 1 :]
+
+    constants: list[str] = []
+    for entry in split_top_level(const_section, ","):
+        cleaned = strip_annotations(entry).strip()
+        if not cleaned:
+            continue
+        m = re.match(r"^([A-Za-z_$][\w$]*)", cleaned)
+        if m:
+            constants.append(m.group(1))
+
+    return tuple(constants), rest
+
+
+def parse_method_or_constructor(
+    header: str,
+    class_name: str,
+    owner_kind: str,
+    has_body: bool,
+) -> Method | None:
+    modifiers, rest = extract_modifiers_and_rest(header)
+
+    paren_open = -1
+    angle = 0
+    for i, ch in enumerate(rest):
+        if ch == "<":
+            angle += 1
+        elif ch == ">":
+            angle = max(0, angle - 1)
+        elif ch == "(" and angle == 0:
+            paren_open = i
+            break
+
+    if paren_open == -1:
+        return None
+
+    paren_close = find_matching_delim(rest, paren_open, "(", ")")
+    if paren_close == -1:
+        return None
+
+    prefix = rest[:paren_open].strip()
+    param_str = rest[paren_open + 1 : paren_close]
+    params = parse_parameters(param_str)
+
+    default_vis = "+" if owner_kind == "interface" else "~"
+    visibility = resolve_visibility(modifiers, default=default_vis)
+    is_static = "static" in modifiers
+    is_abstract = "abstract" in modifiers
+
+    m_name = re.search(r"([A-Za-z_$][\w$]*)$", prefix)
+    if not m_name:
+        return None
+
+    method_name = m_name.group(1)
+    return_type_raw = prefix[: m_name.start()].strip()
+
+    if not return_type_raw:
+        if method_name == class_name:
+            return Method(
+                name=method_name,
+                return_type=None,
+                params=params,
+                visibility=visibility,
+                is_static=False,
+                is_abstract=False,
+                is_constructor=True,
+            )
+        return None
+
+    return_type = None if return_type_raw == "void" else return_type_raw
+    return Method(
+        name=method_name,
+        return_type=return_type,
+        params=params,
+        visibility=visibility,
+        is_static=is_static,
+        is_abstract=is_abstract and not has_body,
+        is_constructor=False,
+    )
+
+
+def parse_fields(declaration: str, owner_kind: str) -> list[Field]:
+    modifiers, rest = extract_modifiers_and_rest(declaration)
+    if not rest:
+        return []
+
+    default_vis = "+" if owner_kind == "interface" else "~"
+    visibility = resolve_visibility(modifiers, default=default_vis)
+    is_static = "static" in modifiers or owner_kind == "interface"
+
+    declarators = split_top_level(rest, ",")
+    if not declarators:
+        return []
+
+    first_lhs = split_top_level(declarators[0], "=")[0].strip()
+    trailing_brackets = ""
+    m_arr = re.search(r"(\s*\[\s*\])+$", first_lhs)
+    if m_arr:
+        trailing_brackets = re.sub(r"\s+", "", m_arr.group(0))
+        first_lhs = first_lhs[: m_arr.start()].strip()
+
+    m_name = re.search(r"([A-Za-z_$][\w$]*)$", first_lhs)
+    if not m_name:
+        return []
+
+    first_name = m_name.group(1)
+    base_type = first_lhs[: m_name.start()].strip()
+    if not base_type:
+        return []
+
+    fields = [
+        Field(
+            name=first_name,
+            raw_type=base_type + trailing_brackets,
+            visibility=visibility,
+            is_static=is_static,
+        )
+    ]
+
+    for decl in declarators[1:]:
+        lhs = split_top_level(decl, "=")[0].strip()
+        extra_brackets = ""
+        m_extra = re.search(r"(\s*\[\s*\])+$", lhs)
+        if m_extra:
+            extra_brackets = re.sub(r"\s+", "", m_extra.group(0))
+            lhs = lhs[: m_extra.start()].strip()
+        if re.fullmatch(r"[A-Za-z_$][\w$]*", lhs):
+            fields.append(
+                Field(
+                    name=lhs,
+                    raw_type=base_type + extra_brackets,
+                    visibility=visibility,
+                    is_static=is_static,
+                )
+            )
+
+    return fields
+
+
+def has_top_level_parens(text: str) -> bool:
+    angle = 0
+    for ch in text:
+        if ch == "<":
+            angle += 1
+        elif ch == ">":
+            angle = max(0, angle - 1)
+        elif ch == "(" and angle == 0:
+            return True
+    return False
+
+
+def is_nested_type_header(header: str) -> bool:
+    cleaned = strip_annotations(header).strip()
+    if "@interface" in cleaned:
+        return True
+    _, rest = extract_modifiers_and_rest(cleaned)
+    m = re.match(r"^(class|interface|enum|record)\b", rest)
+    return m is not None
+
+
+def is_initializer_block(header: str) -> bool:
+    _, rest = extract_modifiers_and_rest(header)
+    return not rest
+
+
+def parse_type_body(
+    body: str,
+    class_name: str,
+    owner_kind: str,
+    initial_fields: tuple[Field, ...] = (),
+) -> tuple[tuple[str, ...], tuple[Field, ...], tuple[Method, ...]]:
+    enum_constants: tuple[str, ...] = ()
+    work = body
+    if owner_kind == "enum":
+        enum_constants, work = parse_enum_constants(body)
+
+    fields: list[Field] = list(initial_fields)
+    methods: list[Method] = []
+
+    i = 0
+    n = len(work)
+    while i < n:
+        while i < n and (work[i].isspace() or work[i] == ";"):
+            i += 1
+        if i >= n:
+            break
+
+        start = i
+        paren = angle = 0
+        in_field_initializer = False
+        ended_with_brace = False
+        header_end = i
+
+        while i < n:
+            ch = work[i]
+            if ch == "(":
+                paren += 1
+            elif ch == ")":
+                paren = max(0, paren - 1)
+            elif ch == "<" and paren == 0 and not in_field_initializer:
+                angle += 1
+            elif ch == ">" and paren == 0 and not in_field_initializer:
+                angle = max(0, angle - 1)
+            elif ch == "=" and paren == 0 and angle == 0:
+                in_field_initializer = True
+            elif ch == "{" and paren == 0:
+                close = find_matching_delim(work, i, "{", "}")
+                if close == -1:
+                    i = n
+                    header_end = n
+                    break
+                if in_field_initializer:
+                    i = close + 1
+                    continue
+                header_end = i
+                ended_with_brace = True
+                i = close + 1
+                break
+            elif ch == ";" and paren == 0:
+                header_end = i
+                i += 1
+                break
+            i += 1
+        else:
+            header_end = n
+
+        header = work[start:header_end].strip()
+        if not header:
+            continue
+
+        if ended_with_brace:
+            if is_nested_type_header(header) or is_initializer_block(header):
+                continue
+            method = parse_method_or_constructor(header, class_name, owner_kind, has_body=True)
+            if method is not None:
+                methods.append(method)
+        else:
+            cleaned_header = strip_annotations(header).strip()
+            if not in_field_initializer and has_top_level_parens(cleaned_header):
+                method = parse_method_or_constructor(header, class_name, owner_kind, has_body=False)
+                if method is not None:
+                    methods.append(method)
+            else:
+                fields.extend(parse_fields(header, owner_kind))
+
+    return enum_constants, tuple(fields), tuple(methods)
+
+
+def parse_java_source(source: str) -> list[JavaType]:
+    cleaned = strip_java_noise(source)
+    package = ""
+    types: list[JavaType] = []
+
+    i = 0
+    n = len(cleaned)
+    while i < n:
+        while i < n and (cleaned[i].isspace() or cleaned[i] == ";"):
+            i += 1
+        if i >= n:
+            break
+
+        start = i
+        paren = 0
+        while i < n:
+            ch = cleaned[i]
+            if ch == "(":
+                paren += 1
+            elif ch == ")":
+                paren = max(0, paren - 1)
+            elif ch == ";" and paren == 0:
+                stmt = cleaned[start:i].strip()
+                m_pkg = re.match(r"^package\s+([A-Za-z_$][\w.$]*)$", stmt)
+                if m_pkg:
+                    package = m_pkg.group(1)
+                i += 1
+                break
+            elif ch == "{" and paren == 0:
+                header = cleaned[start:i].strip()
+                close = find_matching_delim(cleaned, i, "{", "}")
+                if close == -1:
+                    i = n
+                    break
+                body = cleaned[i + 1 : close]
+                i = close + 1
+
+                parsed = parse_type_header(header)
+                if parsed is not None:
+                    kind, name, extends_types, implements_types, record_fields = parsed
+                    enum_constants, fields, methods = parse_type_body(
+                        body,
+                        class_name=name,
+                        owner_kind=kind,
+                        initial_fields=record_fields,
+                    )
+                    types.append(
+                        JavaType(
+                            name=name,
+                            package=package,
+                            kind=kind,
+                            extends=extends_types,
+                            implements=implements_types,
+                            enum_constants=enum_constants,
+                            fields=fields,
+                            methods=methods,
+                        )
+                    )
+                break
+            i += 1
+
+    return types
+
+
+def discover_java_files(source_dir: Path, include_tests: bool = False) -> list[Path]:
+    skip = IGNORED_DIRS if include_tests else (IGNORED_DIRS | TEST_DIRS)
+    files: list[Path] = []
+
+    for root, dirs, filenames in os.walk(source_dir):
+        dirs[:] = sorted(d for d in dirs if d not in skip)
+        for filename in sorted(filenames):
+            if filename.endswith(".java"):
+                files.append(Path(root) / filename)
+
+    return files
+
+
+def format_field(field: Field, mapped: MappedType) -> str:
+    prefix = f"{field.visibility} {{static}} " if field.is_static else f"{field.visibility} "
+    return f"{prefix}{field.name} : {mapped.uml_type}"
+
+
+def format_method(method: Method) -> str:
+    params_str = ", ".join(
+        f"{p.name} : {map_java_type(p.raw_type).uml_type}" for p in method.params
+    )
+
+    if method.is_constructor:
+        return f"{method.visibility} <<create>> {method.name}({params_str})"
+
+    modifiers: list[str] = []
+    if method.is_static:
+        modifiers.append("{static}")
+    if method.is_abstract:
+        modifiers.append("{abstract}")
+
+    mod_prefix = f" {' '.join(modifiers)}" if modifiers else ""
+    ret_suffix = (
+        f" : {map_java_type(method.return_type).uml_type}"
+        if method.return_type is not None
+        else ""
+    )
+    return f"{method.visibility}{mod_prefix} {method.name}({params_str}){ret_suffix}"
+
+
+def render_type_block(
+    java_type: JavaType,
+    known_types: set[str],
+    indent: str,
+) -> tuple[list[str], list[str]]:
+    stereotype = STEREOTYPE_MAP[java_type.kind]
+    lines: list[str] = [f"{indent}{java_type.kind} {java_type.name}{stereotype} {{"]
+    relations: list[str] = []
+    member_indent = indent + "  "
+
+    for const in java_type.enum_constants:
+        lines.append(f"{member_indent}{const}")
+
+    for field in java_type.fields:
+        mapped = map_java_type(field.raw_type)
+        if mapped.base_type in known_types:
+            multiplicity = "*" if mapped.is_collection else "0..1"
+            relations.append(
+                f'{java_type.name} --> "{multiplicity}\\n{field.visibility}{field.name}" {mapped.base_type}'
+            )
+        else:
+            lines.append(f"{member_indent}{format_field(field, mapped)}")
+
+    for method in java_type.methods:
+        lines.append(f"{member_indent}{format_method(method)}")
+
+    lines.append(f"{indent}}}")
+
+    for parent in java_type.extends:
+        relations.append(f"{java_type.name} --|> {parent}")
+
+    for iface in java_type.implements:
+        relations.append(f"{java_type.name} ..|> {iface}")
+
+    return lines, relations
+
+
+def render_puml(types: list[JavaType]) -> str:
+    known_types = {t.name for t in types}
+    by_package: dict[str, list[JavaType]] = {}
+    for t in types:
+        by_package.setdefault(t.package, []).append(t)
+
+    lines: list[str] = list(HEADER_LINES)
+    all_relations: list[str] = []
+
+    default_types = sorted(by_package.pop("", []), key=lambda t: t.name)
+    for java_type in default_types:
+        lines.append("")
+        block, rels = render_type_block(java_type, known_types, indent="")
+        lines.extend(block)
+        all_relations.extend(rels)
+
+    for pkg in sorted(by_package):
+        lines.append("")
+        lines.append(f'package "{pkg}" {{')
+        pkg_types = sorted(by_package[pkg], key=lambda t: t.name)
+        for idx, java_type in enumerate(pkg_types):
+            if idx > 0:
+                lines.append("")
+            block, rels = render_type_block(java_type, known_types, indent="  ")
+            lines.extend(block)
+            all_relations.extend(rels)
+        lines.append("}")
+
+    unique_relations = sorted(set(all_relations))
+    if unique_relations:
+        lines.append("")
+        lines.extend(unique_relations)
+
+    lines.append("")
+    lines.append("@enduml")
+    return "\n".join(lines) + "\n"
+
+
+def atomic_write(output_path: Path, content: str) -> None:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=output_path.parent,
+            prefix=f".{output_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp.write(content)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            tmp_path = Path(tmp.name)
+        os.replace(tmp_path, output_path)
+    except BaseException:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="java-to-puml",
+        description="Generate IUT Robert Schuman strictuml PlantUML class diagrams from Java files.",
+    )
+    parser.add_argument(
+        "source_dir",
+        nargs="?",
+        default=".",
+        help="Root directory of the Java project (default: current directory).",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        help="Output .puml file path (default: print to stdout).",
+    )
+    parser.add_argument(
+        "--include-tests",
+        action="store_true",
+        help="Include test/ and tests/ directories.",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_arg_parser().parse_args(argv)
+    source_dir = Path(args.source_dir)
+
+    if not source_dir.exists() or not source_dir.is_dir():
+        print(f"java-to-puml: directory not found: {source_dir}", file=sys.stderr)
+        return 1
+
+    java_files = discover_java_files(source_dir, include_tests=args.include_tests)
+    all_types: list[JavaType] = []
+    for path in java_files:
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            print(f"java-to-puml: failed to read {path}: {exc}", file=sys.stderr)
+            return 1
+        all_types.extend(parse_java_source(content))
+
+    puml = render_puml(all_types)
+
+    if args.output:
+        atomic_write(Path(args.output), puml)
+    else:
+        sys.stdout.write(puml)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

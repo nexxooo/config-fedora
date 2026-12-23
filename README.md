@@ -61,6 +61,14 @@ theme-switch gruvbox
 theme-switch --toggle
 ```
 
+## Java UML generator
+
+`install.sh` also installs `java-to-puml` into `~/.local/bin/`, used by Neovim (`<leader>ug`) or directly from the terminal to generate IUT `strictuml` PlantUML class diagrams from Java sources:
+
+```bash
+java-to-puml ./src -o diagram.puml
+```
+
 ## Tests
 
 Run the shell and Python test suites from the repository root (both run in isolated temporary `HOME` directories without touching the host system):

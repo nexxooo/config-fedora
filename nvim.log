@@ -1,1 +1,0 @@
-ERR 2026-12-23T14:09:11.533 ?.32       vim_mktempdir:3479: tempdir root has invalid permissions (40777): /tmp/nvim.nexxo

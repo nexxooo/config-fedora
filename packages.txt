@@ -8,5 +8,7 @@ luarocks
 btop
 git
 lazygit
+plantuml
+graphviz
 curl
 unzip

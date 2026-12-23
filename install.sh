@@ -190,6 +190,8 @@ sync_core_dotfiles() {
         sync_dir "$SCRIPT_DIR/$dir" "$HOME/.config/$dir"
     done
     sync_file "$SCRIPT_DIR/.zshrc" "$HOME/.zshrc"
+    sync_file "$SCRIPT_DIR/bin/java-to-puml" "$HOME/.local/bin/java-to-puml"
+    chmod +x "$HOME/.local/bin/java-to-puml"
 }
 
 install_theme_switcher() {
