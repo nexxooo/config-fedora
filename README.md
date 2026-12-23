@@ -50,6 +50,17 @@ update-antigravity --install --only all
 
 `antigravity/` stores `pstack` (with its Antigravity harness adapter and model rules) and the global skills so every fresh machine gets the same Antigravity environment.
 
+## Theme switcher
+
+Switch between `gruvbox` and `vague` across Neovim, Kitty, btop, wallpaper, GNOME, and Sway (when installed) with `theme-switch` (installed into `~/.local/bin/` by `install.sh`):
+
+```bash
+theme-switch --list
+theme-switch vague
+theme-switch gruvbox
+theme-switch --toggle
+```
+
 ## Tests
 
 Run the shell and Python test suites from the repository root (both run in isolated temporary `HOME` directories without touching the host system):

@@ -22,6 +22,7 @@ if not (vim.uv or vim.loop).fs_stat(lazypath) then
 end
 vim.opt.rtp:prepend(lazypath)
 
+require("core.lsp")
 require("lazy").setup("plugins")
 
 vim.keymap.set("n", "<leader>bv", ":vs<CR>", { desc = "buffer vertical" })
@@ -35,5 +36,4 @@ vim.api.nvim_create_autocmd("TermOpen", {
   end,
 })
 
-require("core.lsp")
 require("core.touche")

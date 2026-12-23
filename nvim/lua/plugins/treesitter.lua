@@ -18,6 +18,7 @@ return {
       "c_sharp",
       "python",
       "bash",
+      "php",
       "regex",
       "html",
       "yaml",

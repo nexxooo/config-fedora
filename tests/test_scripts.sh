@@ -189,6 +189,8 @@ bash -n \
     "$REPO_DIR/gnome.sh" \
     "$REPO_DIR/sway.sh" \
     "$REPO_DIR/antigravity.sh" \
+    "$REPO_DIR/bin/theme-switch" \
+    "$REPO_DIR/waybar/scripts/theme-switcher.sh" \
     "$REPO_DIR/tests/test_scripts.sh"
 
 printf '[check] hardcoded /home/nexxo audit\n'
@@ -225,6 +227,10 @@ assert_file "$SWAY_HOME/.config/swaync/config.json"
 assert_file "$SWAY_HOME/.config/swaylock/config"
 assert_file "$SWAY_HOME/.config/wlogout/layout"
 assert_exec "$SWAY_HOME/.config/waybar/scripts/uptime.sh"
+assert_exec "$SWAY_HOME/.config/waybar/scripts/theme-switcher.sh"
+assert_exec "$SWAY_HOME/.local/bin/theme-switch"
+assert_file "$SWAY_HOME/.local/share/dotfiles-themes/gruvbox/theme.conf"
+assert_file "$SWAY_HOME/.local/share/dotfiles-themes/vague/theme.conf"
 assert_file "$SWAY_HOME/.local/share/fonts/JetBrainsMono/JetBrainsMonoNerdFont-Regular.ttf"
 [[ -d "$SWAY_HOME/.oh-my-zsh" ]] || fail "Oh My Zsh not installed"
 [[ -d "$SWAY_HOME/powerlevel10k/.git" ]] || fail "Powerlevel10k not installed"
@@ -293,5 +299,80 @@ assert_file "$AGY_HOME/.gemini/config/plugins/pstack/rules/pstack-models.md"
 assert_file "$AGY_HOME/.gemini/config/skills/custom-user-skill/SKILL.md"
 assert_file "$AGY_HOME/.gemini/config/plugins/custom-user-plugin/plugin.json"
 [[ "$(cat "$AGY_HOME/.gemini/config/config.json")" == '{"userSettings":{"keep":true}}' ]] || fail "config.json was modified"
+
+printf '[check] theme-switch\n'
+TS_LOG="$TMP_ROOT/theme-switch.log"
+mkdir -p "$SWAY_HOME/.config/btop"
+printf 'shown_boxes = "cpu mem net proc"\n' >"$SWAY_HOME/.config/btop/btop.conf"
+
+theme_list="$(HOME="$SWAY_HOME" PATH="$SWAY_BIN:$PATH" "$SWAY_HOME/.local/bin/theme-switch" --list)"
+[[ "$theme_list" == $'gruvbox\nvague' ]] || fail "Unexpected --list output: $theme_list"
+
+HOME="$SWAY_HOME" PATH="$SWAY_BIN:$PATH" MOCK_LOG="$TS_LOG" THEME_SWITCH_NO_RELOAD=1 \
+    "$SWAY_HOME/.local/bin/theme-switch" vague
+
+[[ "$(cat "$SWAY_HOME/.local/state/dotfiles-theme/current")" == "vague" ]] || fail "State file did not update to vague"
+[[ "$(HOME="$SWAY_HOME" "$SWAY_HOME/.local/bin/theme-switch" --current)" == "vague" ]] || fail "--current did not report vague"
+assert_log_contains "$SWAY_HOME/.config/kitty/colors.conf" "background #141415"
+assert_file "$SWAY_HOME/.config/btop/themes/vague.theme"
+assert_log_contains "$SWAY_HOME/.config/btop/themes/vague.theme" 'theme[main_bg]="#141415"'
+assert_log_contains "$SWAY_HOME/.config/btop/btop.conf" 'color_theme = "vague"'
+assert_log_contains "$SWAY_HOME/.config/btop/btop.conf" 'shown_boxes = "cpu mem net proc"'
+assert_file "$SWAY_HOME/.local/share/backgrounds/dotfiles-theme-vague.jpg"
+assert_log_contains "$TS_LOG" "gsettings set org.gnome.desktop.interface accent-color 'slate'"
+assert_log_contains "$TS_LOG" "gsettings set org.gnome.desktop.background picture-uri 'file://$SWAY_HOME/.local/share/backgrounds/dotfiles-theme-vague.jpg'"
+assert_log_contains "$SWAY_HOME/.config/sway/theme.conf" "dotfiles-theme-vague.jpg"
+assert_log_contains "$SWAY_HOME/.config/sway/theme.conf" "client.focused #6E94B2"
+assert_log_contains "$SWAY_HOME/.config/waybar/colors.css" "@define-color background #141415;"
+assert_log_contains "$SWAY_HOME/.config/wofi/colors.css" "@define-color bg #141415;"
+assert_log_contains "$SWAY_HOME/.config/swaync/colors.css" "@define-color bg-primary #141415;"
+assert_log_contains "$SWAY_HOME/.config/swaylock/config" "color=141415"
+assert_log_contains "$SWAY_HOME/.config/wlogout/colors.css" "@define-color button-border #6E94B2;"
+assert_log_contains "$SWAY_HOME/.config/yazi/theme.toml" 'cwd = { fg = "#9BB4BC" }'
+
+btop_before="$(cat "$SWAY_HOME/.config/btop/btop.conf")"
+kitty_before="$(cat "$SWAY_HOME/.config/kitty/colors.conf")"
+sway_before="$(cat "$SWAY_HOME/.config/sway/theme.conf")"
+
+HOME="$SWAY_HOME" PATH="$SWAY_BIN:$PATH" MOCK_LOG="$TS_LOG" THEME_SWITCH_NO_RELOAD=1 \
+    "$SWAY_HOME/.local/bin/theme-switch" vague
+
+[[ "$(cat "$SWAY_HOME/.config/btop/btop.conf")" == "$btop_before" ]] || fail "btop.conf changed on repeat vague apply"
+[[ "$(cat "$SWAY_HOME/.config/kitty/colors.conf")" == "$kitty_before" ]] || fail "kitty/colors.conf changed on repeat vague apply"
+[[ "$(cat "$SWAY_HOME/.config/sway/theme.conf")" == "$sway_before" ]] || fail "sway/theme.conf changed on repeat vague apply"
+btop_theme_lines="$(grep -c '^[[:space:]]*color_theme[[:space:]]*=' "$SWAY_HOME/.config/btop/btop.conf")"
+[[ "$btop_theme_lines" == "1" ]] || fail "Expected 1 color_theme line in btop.conf, got $btop_theme_lines"
+
+TS_TOGGLE_LOG="$TMP_ROOT/theme-switch-toggle.log"
+HOME="$SWAY_HOME" PATH="$SWAY_BIN:$PATH" MOCK_LOG="$TS_TOGGLE_LOG" THEME_SWITCH_NO_RELOAD=1 \
+    "$SWAY_HOME/.local/bin/theme-switch" --toggle
+
+[[ "$(HOME="$SWAY_HOME" "$SWAY_HOME/.local/bin/theme-switch" --current)" == "gruvbox" ]] || fail "--toggle did not cycle back to gruvbox"
+assert_log_contains "$SWAY_HOME/.config/kitty/colors.conf" "background #2C2A24"
+assert_log_contains "$TS_TOGGLE_LOG" "gsettings set org.gnome.desktop.interface accent-color 'yellow'"
+assert_log_contains "$SWAY_HOME/.config/btop/btop.conf" 'color_theme = "gruvbox"'
+btop_theme_lines="$(grep -c '^[[:space:]]*color_theme[[:space:]]*=' "$SWAY_HOME/.config/btop/btop.conf")"
+[[ "$btop_theme_lines" == "1" ]] || fail "Expected 1 color_theme line in btop.conf after toggle, got $btop_theme_lines"
+
+GNOME_ONLY_HOME="$TMP_ROOT/home-gnome-only"
+GNOME_ONLY_LOG="$TMP_ROOT/theme-switch-gnome-only.log"
+mkdir -p "$GNOME_ONLY_HOME/.config/kitty" "$GNOME_ONLY_HOME/.config/btop"
+
+HOME="$GNOME_ONLY_HOME" PATH="$SWAY_BIN:$PATH" MOCK_LOG="$GNOME_ONLY_LOG" THEME_SWITCH_NO_RELOAD=1 \
+    "$REPO_DIR/bin/theme-switch" vague
+
+[[ ! -d "$GNOME_ONLY_HOME/.config/sway" ]] || fail "theme-switch created ~/.config/sway in GNOME-only HOME"
+[[ ! -d "$GNOME_ONLY_HOME/.config/waybar" ]] || fail "theme-switch created ~/.config/waybar in GNOME-only HOME"
+[[ ! -d "$GNOME_ONLY_HOME/.config/wofi" ]] || fail "theme-switch created ~/.config/wofi in GNOME-only HOME"
+[[ ! -d "$GNOME_ONLY_HOME/.config/swaync" ]] || fail "theme-switch created ~/.config/swaync in GNOME-only HOME"
+[[ ! -d "$GNOME_ONLY_HOME/.config/swaylock" ]] || fail "theme-switch created ~/.config/swaylock in GNOME-only HOME"
+[[ ! -d "$GNOME_ONLY_HOME/.config/wlogout" ]] || fail "theme-switch created ~/.config/wlogout in GNOME-only HOME"
+[[ ! -d "$GNOME_ONLY_HOME/.config/yazi" ]] || fail "theme-switch created ~/.config/yazi in GNOME-only HOME"
+[[ "$(cat "$GNOME_ONLY_HOME/.local/state/dotfiles-theme/current")" == "vague" ]] || fail "GNOME-only state file not updated"
+assert_log_contains "$GNOME_ONLY_HOME/.config/kitty/colors.conf" "background #141415"
+assert_file "$GNOME_ONLY_HOME/.config/btop/themes/vague.theme"
+assert_log_contains "$GNOME_ONLY_HOME/.config/btop/btop.conf" 'color_theme = "vague"'
+assert_log_contains "$GNOME_ONLY_LOG" "gsettings set org.gnome.desktop.interface accent-color 'slate'"
+assert_log_contains "$GNOME_ONLY_LOG" "gsettings set org.gnome.desktop.background picture-uri 'file://$GNOME_ONLY_HOME/.local/share/backgrounds/dotfiles-theme-vague.jpg'"
 
 printf '[PASS] All shell script checks passed.\n'

@@ -1,0 +1,646 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+STATE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles-theme/current"
+WALLPAPER_DST=""
+
+die() {
+    printf '[error] %s\n' "$*" >&2
+    exit 1
+}
+
+resolve_themes_dir() {
+    if [[ -n "${DOTFILES_THEMES_DIR:-}" ]]; then
+        printf '%s\n' "$DOTFILES_THEMES_DIR"
+    elif [[ -d "$HOME/.local/share/dotfiles-themes" ]]; then
+        printf '%s\n' "$HOME/.local/share/dotfiles-themes"
+    else
+        printf '%s\n' "$SCRIPT_DIR/../themes"
+    fi
+}
+
+THEMES_DIR="$(resolve_themes_dir)"
+
+write_atomic() {
+    local dest="$1"
+    local dir tmp
+    dir="$(dirname -- "$dest")"
+    mkdir -p "$dir"
+    tmp="$(mktemp "$dir/.tmp.XXXXXX")"
+    if cat >"$tmp"; then
+        mv -f "$tmp" "$dest"
+    else
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+copy_atomic() {
+    local src="$1"
+    local dest="$2"
+    local dir tmp
+    dir="$(dirname -- "$dest")"
+    mkdir -p "$dir"
+    tmp="$(mktemp "$dir/.tmp.XXXXXX")"
+    if cp -f "$src" "$tmp"; then
+        mv -f "$tmp" "$dest"
+    else
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+usage() {
+    cat <<'EOF'
+Usage: theme-switch [OPTION | THEME]
+
+Options:
+  <theme>       Apply the named theme
+  --list        List available themes
+  --current     Show the active theme (default: gruvbox)
+  --toggle      Cycle to the next available theme (alias: next)
+  --wofi        Pick a theme interactively with wofi
+  -h, --help    Show this help message
+EOF
+}
+
+list_themes() {
+    [[ -d "$THEMES_DIR" ]] || return 0
+    local conf dir_path
+    shopt -s nullglob
+    local -a names=()
+    for conf in "$THEMES_DIR"/*/theme.conf; do
+        dir_path="$(dirname -- "$conf")"
+        names+=("$(basename -- "$dir_path")")
+    done
+    shopt -u nullglob
+    if ((${#names[@]} > 0)); then
+        printf '%s\n' "${names[@]}" | LC_ALL=C sort
+    fi
+}
+
+current_theme() {
+    local name=""
+    if [[ -f "$STATE_FILE" ]]; then
+        IFS= read -r name <"$STATE_FILE" || true
+        name="${name#"${name%%[![:space:]]*}"}"
+        name="${name%"${name##*[![:space:]]}"}"
+    fi
+    printf '%s\n' "${name:-gruvbox}"
+}
+
+should_reload() {
+    [[ -z "${THEME_SWITCH_NO_RELOAD:-}" ]]
+}
+
+apply_state_and_nvim() {
+    printf '%s\n' "$THEME_NAME" | write_atomic "$STATE_FILE"
+    if should_reload && command -v pkill >/dev/null 2>&1; then
+        pkill -USR1 -x nvim 2>/dev/null || true
+    fi
+}
+
+apply_kitty() {
+    [[ -d "$HOME/.config/kitty" ]] || return 0
+
+    write_atomic "$HOME/.config/kitty/colors.conf" <<EOF
+# Kitty Color Scheme (${THEME_DISPLAY})
+# Managed by theme-switch
+
+# Basic colors
+foreground ${FG}
+background ${BG}
+selection_foreground ${BG}
+selection_background ${FG}
+
+# Cursor colors
+cursor ${FG}
+cursor_text_color ${BG}
+
+# URL underline color when hovering with mouse
+url_color ${BLUE}
+
+# Kitty window border colors
+active_border_color ${FG_MUTED}
+inactive_border_color ${BG_SURFACE}
+
+# OS Window titlebar colors
+wayland_titlebar_color ${BG}
+macos_titlebar_color ${BG}
+
+# Tab bar colors
+active_tab_foreground ${BG}
+active_tab_background ${FG}
+inactive_tab_foreground ${FG_MUTED}
+inactive_tab_background ${BG_SURFACE}
+tab_bar_background ${BG}
+
+# Colors for marks (marked text in the terminal)
+mark1_foreground ${BG}
+mark1_background ${ACCENT}
+mark2_foreground ${BG}
+mark2_background ${PURPLE}
+mark3_foreground ${BG}
+mark3_background ${GREEN}
+
+# The 16 terminal colors
+
+# black
+color0 ${COLOR0}
+color8 ${COLOR8}
+
+# red
+color1 ${COLOR1}
+color9 ${COLOR9}
+
+# green
+color2 ${COLOR2}
+color10 ${COLOR10}
+
+# yellow
+color3 ${COLOR3}
+color11 ${COLOR11}
+
+# blue
+color4 ${COLOR4}
+color12 ${COLOR12}
+
+# magenta
+color5 ${COLOR5}
+color13 ${COLOR13}
+
+# cyan
+color6 ${COLOR6}
+color14 ${COLOR14}
+
+# white
+color7 ${COLOR7}
+color15 ${COLOR15}
+EOF
+
+    if should_reload && command -v pkill >/dev/null 2>&1; then
+        pkill -USR1 -x kitty 2>/dev/null || true
+    fi
+}
+
+apply_btop() {
+    if ! command -v btop >/dev/null 2>&1 && [[ ! -d "$HOME/.config/btop" ]]; then
+        return 0
+    fi
+
+    local btop_dir="$HOME/.config/btop"
+    local btop_theme="$btop_dir/themes/${THEME_NAME}.theme"
+    local btop_conf="$btop_dir/btop.conf"
+
+    write_atomic "$btop_theme" <<EOF
+# btop theme (${THEME_DISPLAY})
+# Managed by theme-switch
+
+theme[main_bg]="${BG}"
+theme[main_fg]="${FG}"
+theme[title]="${FG}"
+theme[hi_fg]="${ACCENT}"
+theme[selected_bg]="${BG_SELECTED}"
+theme[selected_fg]="${FG}"
+theme[inactive_fg]="${FG_DIM}"
+theme[graph_text]="${FG_MUTED}"
+theme[proc_misc]="${GREEN}"
+theme[cpu_box]="${FG_MUTED}"
+theme[mem_box]="${FG_MUTED}"
+theme[net_box]="${FG_MUTED}"
+theme[proc_box]="${FG_MUTED}"
+theme[div_line]="${BORDER}"
+
+theme[temp_start]="${GREEN}"
+theme[temp_mid]="${YELLOW}"
+theme[temp_end]="${RED}"
+
+theme[cpu_start]="${GREEN}"
+theme[cpu_mid]="${YELLOW}"
+theme[cpu_end]="${RED}"
+
+theme[free_start]="${RED}"
+theme[free_mid]="${YELLOW}"
+theme[free_end]="${GREEN}"
+
+theme[cached_start]="${BLUE}"
+theme[cached_mid]="${CYAN}"
+theme[cached_end]="${GREEN}"
+
+theme[available_start]="${RED}"
+theme[available_mid]="${ORANGE}"
+theme[available_end]="${YELLOW}"
+
+theme[used_start]="${GREEN}"
+theme[used_mid]="${ORANGE}"
+theme[used_end]="${RED}"
+
+theme[download_start]="${BLUE}"
+theme[download_mid]="${CYAN}"
+theme[download_end]="${GREEN}"
+
+theme[upload_start]="${PURPLE}"
+theme[upload_mid]="${ORANGE}"
+theme[upload_end]="${RED}"
+
+theme[process_start]="${GREEN}"
+theme[process_mid]="${ORANGE}"
+theme[process_end]="${RED}"
+EOF
+
+    if [[ -f "$btop_conf" ]]; then
+        awk -v val="color_theme = \"${THEME_NAME}\"" '
+            /^[[:space:]]*color_theme[[:space:]]*=/ {
+                if (!replaced) {
+                    print val
+                    replaced = 1
+                }
+                next
+            }
+            { print }
+            END {
+                if (!replaced) {
+                    print val
+                }
+            }
+        ' "$btop_conf" | write_atomic "$btop_conf"
+    else
+        printf 'color_theme = "%s"\n' "$THEME_NAME" | write_atomic "$btop_conf"
+    fi
+}
+
+apply_wallpaper_and_gnome() {
+    local theme_dir="$1"
+    WALLPAPER_DST=""
+
+    if [[ -n "${WALLPAPER_FILE:-}" && -f "$theme_dir/$WALLPAPER_FILE" ]]; then
+        local ext="${WALLPAPER_FILE##*.}"
+        WALLPAPER_DST="$HOME/.local/share/backgrounds/dotfiles-theme-${THEME_NAME}.${ext}"
+        copy_atomic "$theme_dir/$WALLPAPER_FILE" "$WALLPAPER_DST"
+    fi
+
+    if command -v gsettings >/dev/null 2>&1; then
+        gsettings set org.gnome.desktop.interface color-scheme "'${GNOME_COLOR_SCHEME}'" 2>/dev/null || true
+        gsettings set org.gnome.desktop.interface accent-color "'${GNOME_ACCENT_COLOR}'" 2>/dev/null || true
+        if [[ -n "$WALLPAPER_DST" ]]; then
+            gsettings set org.gnome.desktop.background picture-uri "'file://${WALLPAPER_DST}'" 2>/dev/null || true
+            gsettings set org.gnome.desktop.background picture-uri-dark "'file://${WALLPAPER_DST}'" 2>/dev/null || true
+            gsettings set org.gnome.desktop.background picture-options "'zoom'" 2>/dev/null || true
+        fi
+    fi
+}
+
+apply_sway() {
+    [[ -d "$HOME/.config/sway" ]] || return 0
+
+    {
+        printf '# Sway theme (%s)\n' "$THEME_DISPLAY"
+        printf '# Managed by theme-switch\n'
+        if [[ -n "$WALLPAPER_DST" ]]; then
+            printf 'output * bg "%s" fill\n' "$WALLPAPER_DST"
+        fi
+        printf 'client.unfocused %s %s %s %s %s\n' "$BORDER" "$BORDER" "$BORDER" "$BORDER" "$BORDER"
+        printf 'client.focused %s %s %s %s %s\n' "$ACCENT" "$ACCENT" "$ACCENT" "$ACCENT" "$ACCENT"
+    } | write_atomic "$HOME/.config/sway/theme.conf"
+
+    if should_reload && [[ -n "${SWAYSOCK:-}" ]] && command -v swaymsg >/dev/null 2>&1; then
+        swaymsg reload >/dev/null 2>&1 || true
+    fi
+}
+
+apply_waybar() {
+    [[ -d "$HOME/.config/waybar" ]] || return 0
+
+    write_atomic "$HOME/.config/waybar/colors.css" <<EOF
+/* Waybar theme (${THEME_DISPLAY}) - managed by theme-switch */
+@define-color background ${BG};
+@define-color second-background ${BG_SURFACE};
+@define-color text ${FG};
+@define-color borders ${FG_MUTED};
+@define-color focused ${ACCENT};
+@define-color focused2 ${ACCENT_ALT};
+@define-color color1 ${BLUE};
+@define-color color2 ${PURPLE};
+@define-color color3 ${GREEN};
+@define-color urgent ${RED};
+EOF
+
+    if should_reload && command -v pkill >/dev/null 2>&1; then
+        pkill -SIGUSR2 -x waybar 2>/dev/null || true
+    fi
+}
+
+apply_wofi() {
+    [[ -d "$HOME/.config/wofi" ]] || return 0
+
+    write_atomic "$HOME/.config/wofi/colors.css" <<EOF
+/* Wofi theme (${THEME_DISPLAY}) - managed by theme-switch */
+@define-color accent ${ACCENT_ALT};
+@define-color txt ${FG};
+@define-color bg ${BG};
+@define-color bg2 ${BG_SURFACE};
+@define-color accent2 ${PURPLE};
+EOF
+}
+
+apply_swaync() {
+    [[ -d "$HOME/.config/swaync" ]] || return 0
+
+    write_atomic "$HOME/.config/swaync/colors.css" <<EOF
+/* SwayNC theme (${THEME_DISPLAY}) - managed by theme-switch */
+@define-color bg-primary ${BG};
+@define-color bg-secondary ${BG_ALT};
+@define-color bg-tertiary ${BG_SURFACE};
+@define-color bg-selected ${BG_SELECTED};
+
+@define-color fg-primary ${FG};
+@define-color fg-secondary ${ACCENT_ALT};
+@define-color fg-tertiary ${FG_MUTED};
+@define-color fg-disabled ${FG_DIM};
+
+@define-color accent-green ${GREEN};
+@define-color accent-orange ${ACCENT};
+@define-color accent-red ${RED};
+@define-color accent-blue ${BLUE};
+@define-color accent-purple ${PURPLE};
+
+@define-color border-primary ${BORDER};
+@define-color border-focus ${GREEN};
+
+@define-color mpris-album-art-overlay rgba(0, 0, 0, 0.55);
+@define-color mpris-button-hover rgba(0, 0, 0, 0.5);
+EOF
+
+    if should_reload && command -v swaync-client >/dev/null 2>&1; then
+        swaync-client --reload-css >/dev/null 2>&1 || true
+    fi
+}
+
+apply_swaylock() {
+    [[ -d "$HOME/.config/swaylock" ]] || return 0
+
+    write_atomic "$HOME/.config/swaylock/config" <<EOF
+# Swaylock theme (${THEME_DISPLAY})
+# Managed by theme-switch
+color=${BG#\#}
+bs-hl-color=${RED#\#}
+caps-lock-bs-hl-color=${RED#\#}
+caps-lock-key-hl-color=${GREEN#\#}
+inside-color=00000000
+inside-clear-color=00000000
+inside-caps-lock-color=00000000
+inside-ver-color=00000000
+inside-wrong-color=00000000
+key-hl-color=${GREEN#\#}
+layout-bg-color=00000000
+layout-border-color=00000000
+layout-text-color=${FG#\#}
+line-color=00000000
+line-clear-color=00000000
+line-caps-lock-color=00000000
+line-ver-color=00000000
+line-wrong-color=00000000
+ring-color=${ACCENT#\#}
+ring-clear-color=${YELLOW#\#}
+ring-caps-lock-color=${ORANGE#\#}
+ring-ver-color=${BLUE#\#}
+ring-wrong-color=${RED#\#}
+separator-color=00000000
+text-color=${FG#\#}
+text-clear-color=${YELLOW#\#}
+text-caps-lock-color=${ORANGE#\#}
+text-ver-color=${BLUE#\#}
+text-wrong-color=${RED#\#}
+EOF
+}
+
+apply_wlogout() {
+    [[ -d "$HOME/.config/wlogout" ]] || return 0
+
+    write_atomic "$HOME/.config/wlogout/colors.css" <<EOF
+/* Wlogout theme (${THEME_DISPLAY}) - managed by theme-switch */
+@define-color background ${BG_SURFACE};
+@define-color primary ${ACCENT_ALT};
+@define-color button-border ${ACCENT};
+EOF
+}
+
+apply_yazi() {
+    [[ -d "$HOME/.config/yazi" ]] || return 0
+
+    write_atomic "$HOME/.config/yazi/theme.toml" <<EOF
+# Yazi theme (${THEME_DISPLAY})
+# Managed by theme-switch
+
+[mgr]
+cwd = { fg = "${CYAN}" }
+
+hovered         = { fg = "${BG_ALT}", bg = "${CYAN}" }
+preview_hovered = { underline = true }
+
+find_keyword  = { fg = "${YELLOW}", italic = true }
+find_position = { fg = "${ORANGE}", bg = "reset", italic = true }
+
+marker_selected = { fg = "${GREEN}", bg = "${GREEN}" }
+marker_copied   = { fg = "${GREEN}", bg = "${GREEN}" }
+marker_cut      = { fg = "${RED}", bg = "${RED}" }
+
+tab_active   = { fg = "${BG_ALT}", bg = "${BG_SELECTED}" }
+tab_inactive = { fg = "${FG_MUTED}", bg = "${BG_SURFACE}" }
+tab_width    = 1
+
+border_symbol = "│"
+border_style  = { fg = "${FG_DIM}" }
+
+[status]
+separator_open  = ""
+separator_close = ""
+separator_style = { fg = "${BG_SURFACE}", bg = "${BG_SURFACE}" }
+
+progress_label  = { fg = "${FG}", bold = true }
+progress_normal = { fg = "${BG_SELECTED}", bg = "${BG_SURFACE}" }
+progress_error  = { fg = "${RED}", bg = "${BG_SURFACE}" }
+
+permissions_t = { fg = "${BG_SELECTED}" }
+permissions_r = { fg = "${GREEN}" }
+permissions_w = { fg = "${RED}" }
+permissions_x = { fg = "${GREEN}" }
+permissions_s = { fg = "${FG_DIM}" }
+
+[mode]
+normal_main = { fg = "${BG_ALT}", bg = "${FG_MUTED}", bold = true }
+normal_alt  = { fg = "${BG_ALT}", bg = "${FG_MUTED}", bold = true }
+
+select_main = { fg = "${BG_ALT}", bg = "${GREEN}", bold = true }
+select_alt  = { fg = "${BG_ALT}", bg = "${GREEN}", bold = true }
+
+unset_main  = { fg = "${BG_ALT}", bg = "${PURPLE}", bold = true }
+unset_alt   = { fg = "${BG_ALT}", bg = "${PURPLE}", bold = true }
+
+[input]
+border   = { fg = "${ACCENT_ALT}" }
+title    = {}
+value    = {}
+selected = { reversed = true }
+
+[select]
+border   = { fg = "${BG_SELECTED}" }
+active   = { fg = "${ORANGE}" }
+inactive = {}
+
+[tasks]
+border  = { fg = "${BG_SELECTED}" }
+title   = {}
+hovered = { underline = true }
+
+[which]
+mask            = { bg = "${BG_SURFACE}" }
+cand            = { fg = "${CYAN}" }
+rest            = { fg = "${FG_MUTED}" }
+desc            = { fg = "${ORANGE}" }
+separator       = "  "
+separator_style = { fg = "${BG_SELECTED}" }
+
+[help]
+on      = { fg = "${ORANGE}" }
+exec    = { fg = "${CYAN}" }
+desc    = { fg = "${FG_MUTED}" }
+hovered = { bg = "${BG_SELECTED}", bold = true }
+footer  = { fg = "${BG_SURFACE}", bg = "${FG_MUTED}" }
+
+[filetype]
+rules = [
+    { mime = "image/*", fg = "${CYAN}" },
+    { mime = "video/*", fg = "${GREEN}" },
+    { mime = "audio/*", fg = "${GREEN}" },
+    { mime = "application/zip",             fg = "${ORANGE}" },
+    { mime = "application/gzip",            fg = "${ORANGE}" },
+    { mime = "application/x-tar",           fg = "${ORANGE}" },
+    { mime = "application/x-bzip",          fg = "${ORANGE}" },
+    { mime = "application/x-bzip2",         fg = "${ORANGE}" },
+    { mime = "application/x-7z-compressed", fg = "${ORANGE}" },
+    { mime = "application/x-rar",           fg = "${ORANGE}" },
+    { name = "*", fg = "${FG_MUTED}" },
+    { name = "*/", fg = "${CYAN}" }
+]
+EOF
+}
+
+apply_theme() {
+    local requested="$1"
+    [[ "$requested" =~ ^[a-zA-Z0-9._-]+$ ]] || die "Invalid theme name: $requested"
+
+    local theme_dir="$THEMES_DIR/$requested"
+    local theme_conf="$theme_dir/theme.conf"
+    [[ -f "$theme_conf" ]] || die "Theme not found: $requested (looked in $THEMES_DIR)"
+
+    # shellcheck disable=SC1090
+    source "$theme_conf"
+
+    apply_wallpaper_and_gnome "$theme_dir"
+    apply_kitty
+    apply_btop
+    apply_sway
+    apply_waybar
+    apply_wofi
+    apply_swaync
+    apply_swaylock
+    apply_wlogout
+    apply_yazi
+    apply_state_and_nvim
+}
+
+toggle_theme() {
+    local -a themes=()
+    mapfile -t themes < <(list_themes)
+    ((${#themes[@]} > 0)) || die "No themes found in $THEMES_DIR"
+
+    local active
+    active="$(current_theme)"
+    local idx=-1 i
+    for i in "${!themes[@]}"; do
+        if [[ "${themes[$i]}" == "$active" ]]; then
+            idx="$i"
+            break
+        fi
+    done
+
+    local next_idx=$(( (idx + 1) % ${#themes[@]} ))
+    apply_theme "${themes[$next_idx]}"
+}
+
+pick_wofi() {
+    command -v wofi >/dev/null 2>&1 || die "wofi is not installed"
+    local selected
+    selected="$(list_themes | wofi --dmenu --prompt "Theme" --insensitive || true)"
+    [[ -n "$selected" ]] || return 0
+    apply_theme "$selected"
+}
+
+pick_interactive() {
+    if [[ ! -t 0 ]]; then
+        usage >&2
+        exit 1
+    fi
+
+    local -a themes=()
+    mapfile -t themes < <(list_themes)
+    ((${#themes[@]} > 0)) || die "No themes found in $THEMES_DIR"
+
+    local active i marker
+    active="$(current_theme)"
+    printf 'Available themes:\n'
+    for i in "${!themes[@]}"; do
+        marker=""
+        if [[ "${themes[$i]}" == "$active" ]]; then
+            marker=" (current)"
+        fi
+        printf '  %d) %s%s\n' "$((i + 1))" "${themes[$i]}" "$marker"
+    done
+
+    local reply=""
+    printf 'Select theme [1-%d]: ' "${#themes[@]}"
+    read -r reply || return 0
+    [[ -n "$reply" ]] || return 0
+
+    if [[ "$reply" =~ ^[0-9]+$ ]] && ((reply >= 1 && reply <= ${#themes[@]})); then
+        apply_theme "${themes[$((reply - 1))]}"
+    else
+        apply_theme "$reply"
+    fi
+}
+
+main() {
+    if (($# == 0)); then
+        pick_interactive
+        return 0
+    fi
+
+    case "$1" in
+        --list)
+            list_themes
+            ;;
+        --current)
+            current_theme
+            ;;
+        --toggle|next)
+            toggle_theme
+            ;;
+        --wofi)
+            pick_wofi
+            ;;
+        -h|--help)
+            usage
+            ;;
+        -*)
+            die "Unknown option: $1 (use --help for usage)"
+            ;;
+        *)
+            (($# == 1)) || die "Unexpected extra arguments (use --help for usage)"
+            apply_theme "$1"
+            ;;
+    esac
+}
+
+main "$@"

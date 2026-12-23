@@ -192,6 +192,14 @@ sync_core_dotfiles() {
     sync_file "$SCRIPT_DIR/.zshrc" "$HOME/.zshrc"
 }
 
+install_theme_switcher() {
+    log "Installing theme switcher..."
+    sync_dir "$SCRIPT_DIR/themes" "$HOME/.local/share/dotfiles-themes"
+    sync_file "$SCRIPT_DIR/bin/theme-switch" "$HOME/.local/bin/theme-switch"
+    chmod +x "$HOME/.local/bin/theme-switch"
+    THEME_SWITCH_NO_RELOAD=1 "$HOME/.local/bin/theme-switch" "$("$HOME/.local/bin/theme-switch" --current)"
+}
+
 run_antigravity_setup() {
     if [[ "$run_antigravity" != true ]]; then
         log "Skipping Antigravity setup (--no-antigravity)."
@@ -285,6 +293,7 @@ main() {
     sync_core_dotfiles
     run_antigravity_setup
     select_and_configure_wm
+    install_theme_switcher
     handle_reboot
 }
 

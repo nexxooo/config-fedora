@@ -7,5 +7,6 @@ zsh
 luarocks
 btop
 git
+lazygit
 curl
 unzip
