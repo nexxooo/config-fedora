@@ -184,6 +184,28 @@ EOF
     fi
 }
 
+apply_fastfetch() {
+    local theme_dir="$1"
+    [[ -d "$HOME/.config/fastfetch" ]] || return 0
+    [[ -n "${FASTFETCH_IMAGE:-}" && -f "$theme_dir/$FASTFETCH_IMAGE" ]] || return 0
+
+    local ext="${FASTFETCH_IMAGE##*.}"
+    local logo_dst="$HOME/.config/fastfetch/logo.${ext}"
+    local logo_ref="~/.config/fastfetch/logo.${ext}"
+    copy_atomic "$theme_dir/$FASTFETCH_IMAGE" "$logo_dst"
+
+    local ff_conf="$HOME/.config/fastfetch/config.jsonc"
+    if [[ -f "$ff_conf" ]]; then
+        awk -v dst="$logo_ref" '
+            !replaced && /"source"[[:space:]]*:/ {
+                sub(/"source"[[:space:]]*:[[:space:]]*"[^"]*"/, "\"source\": \"" dst "\"")
+                replaced = 1
+            }
+            { print }
+        ' "$ff_conf" | write_atomic "$ff_conf"
+    fi
+}
+
 apply_btop() {
     if ! command -v btop >/dev/null 2>&1 && [[ ! -d "$HOME/.config/btop" ]]; then
         return 0
@@ -540,6 +562,7 @@ apply_theme() {
 
     apply_wallpaper_and_gnome "$theme_dir"
     apply_kitty
+    apply_fastfetch "$theme_dir"
     apply_btop
     apply_sway
     apply_waybar

@@ -315,6 +315,9 @@ HOME="$SWAY_HOME" PATH="$SWAY_BIN:$PATH" MOCK_LOG="$TS_LOG" THEME_SWITCH_NO_RELO
 [[ "$(cat "$SWAY_HOME/.local/state/dotfiles-theme/current")" == "vague" ]] || fail "State file did not update to vague"
 [[ "$(HOME="$SWAY_HOME" "$SWAY_HOME/.local/bin/theme-switch" --current)" == "vague" ]] || fail "--current did not report vague"
 assert_log_contains "$SWAY_HOME/.config/kitty/colors.conf" "background #141415"
+assert_file "$SWAY_HOME/.config/fastfetch/logo.jpg"
+cmp -s "$REPO_DIR/themes/vague/fastfetch.jpg" "$SWAY_HOME/.config/fastfetch/logo.jpg" || fail "Expected vague fastfetch image"
+assert_log_contains "$SWAY_HOME/.config/fastfetch/config.jsonc" '"source": "~/.config/fastfetch/logo.jpg"'
 assert_file "$SWAY_HOME/.config/btop/themes/vague.theme"
 assert_log_contains "$SWAY_HOME/.config/btop/themes/vague.theme" 'theme[main_bg]="#141415"'
 assert_log_contains "$SWAY_HOME/.config/btop/btop.conf" 'color_theme = "vague"'
@@ -350,6 +353,7 @@ HOME="$SWAY_HOME" PATH="$SWAY_BIN:$PATH" MOCK_LOG="$TS_TOGGLE_LOG" THEME_SWITCH_
 
 [[ "$(HOME="$SWAY_HOME" "$SWAY_HOME/.local/bin/theme-switch" --current)" == "gruvbox" ]] || fail "--toggle did not cycle back to gruvbox"
 assert_log_contains "$SWAY_HOME/.config/kitty/colors.conf" "background #2C2A24"
+cmp -s "$REPO_DIR/themes/gruvbox/fastfetch.jpg" "$SWAY_HOME/.config/fastfetch/logo.jpg" || fail "Expected gruvbox fastfetch image after toggle"
 assert_log_contains "$TS_TOGGLE_LOG" "gsettings set org.gnome.desktop.interface accent-color 'yellow'"
 assert_log_contains "$SWAY_HOME/.config/btop/btop.conf" 'color_theme = "gruvbox"'
 btop_theme_lines="$(grep -c '^[[:space:]]*color_theme[[:space:]]*=' "$SWAY_HOME/.config/btop/btop.conf")"
