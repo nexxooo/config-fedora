@@ -190,9 +190,14 @@ apply_fastfetch() {
     [[ -n "${FASTFETCH_IMAGE:-}" && -f "$theme_dir/$FASTFETCH_IMAGE" ]] || return 0
 
     local ext="${FASTFETCH_IMAGE##*.}"
-    local logo_dst="$HOME/.config/fastfetch/logo.${ext}"
-    local logo_ref="~/.config/fastfetch/logo.${ext}"
+    local logo_dst="$HOME/.config/fastfetch/logo-${THEME_NAME}.${ext}"
+    local logo_ref="~/.config/fastfetch/logo-${THEME_NAME}.${ext}"
     copy_atomic "$theme_dir/$FASTFETCH_IMAGE" "$logo_dst"
+
+    local ff_cache="${XDG_CACHE_HOME:-$HOME/.cache}/fastfetch/images${logo_dst}"
+    if [[ -d "$ff_cache" ]]; then
+        rm -rf "$ff_cache"
+    fi
 
     local ff_conf="$HOME/.config/fastfetch/config.jsonc"
     if [[ -f "$ff_conf" ]]; then
